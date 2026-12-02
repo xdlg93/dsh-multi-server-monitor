@@ -391,6 +391,17 @@ export async function apply(ctx, config) {
   }
   syncRuntimes()
 
+  // 每台主机都要有自己的 metrics/incidents 目录。
+  // 远程主机是运行时才加进来的，如果只在启动时给本机建目录，
+  // 第一次写 metrics 会因为父目录不存在而失败。
+  async function ensureHostDirs() {
+    for (const rt of runtimes.values()) {
+      await mkdir(join(rt.dataDir, 'metrics'), { recursive: true }).catch(() => {})
+      await mkdir(join(rt.dataDir, 'incidents'), { recursive: true }).catch(() => {})
+    }
+  }
+  await ensureHostDirs()
+
   function runtimeOf(name) {
     return runtimes.get(name) || runtimes.get(localEntry.name) || null
   }
@@ -448,6 +459,8 @@ export async function apply(ctx, config) {
     // 文件名用本地日期，读取端（baseline / trend）也统一用 localDay，见 src/day.js
     const day = localDay(new Date())
     const { appendFile } = await import('node:fs/promises')
+    // 目录可能在运行期被删掉（用户清理、迁移），写之前补一次，失败也只是这一轮少一条
+    await mkdir(join(rt.dataDir, 'metrics'), { recursive: true }).catch(() => {})
     await appendFile(
       join(rt.dataDir, 'metrics', `metrics-${day}.jsonl`),
       `${JSON.stringify(rec)}\n`,
@@ -915,6 +928,7 @@ export async function apply(ctx, config) {
         hostList.hosts.push(checked.host)
         await saveHosts(dataDir, hostList.hosts)
         syncRuntimes()
+        await ensureHostDirs()
         await A.appendLog(localDataDir, `${new Date().toISOString()}  HOST-ADD  ${checked.host.name} ${checked.host.ssh.host}`)
         // 立即采一次，让看板马上有数
         await schedulerTick([checked.host.name]).catch(() => {})
