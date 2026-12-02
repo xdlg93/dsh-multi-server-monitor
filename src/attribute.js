@@ -52,6 +52,25 @@ export async function scanProcesses(host) {
     const out = []
     for (const [unit, u] of aggregateRemoteProcs(host.snap.procs)) {
       const p = u.members[0] || [null, 0]
+      // 容器与服务逐个进程输出：它们通常只有几十个，而 GPU 归因要按 pid 反查 unit。
+      // 只有普通进程（数量上千、看板只展示前 20）才在远端合并成一行。
+      if (!unit.startsWith('proc:')) {
+        for (const pid of u.pids) {
+          out.push({
+            pid,
+            ppid: pid === p[0] ? p[1] : 0,
+            starttime: 0,
+            comm: unit.slice(unit.indexOf(':') + 1),
+            utime: u.ticks,
+            stime: 0,
+            rss_pages: u.rss_pages,
+            num_threads: 1,
+            unit,
+            proc_count: 1,
+          })
+        }
+        continue
+      }
       out.push({
         pid: p[0],
         ppid: p[1],

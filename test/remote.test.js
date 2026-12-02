@@ -204,13 +204,32 @@ test('attributeMemory 在远程记录上用 RSS 并沿用 cgroup 容器口径', 
 test('attributeGpu 用进程表给出的 unit，不依赖 cgroup 路径', () => {
   const s = sections()
   const gpu = R.parseGpu(s.GPU)
-  const procs = R.parseProcs(s.PROCS)
-  const pidUnits = new Map(procs.map((p) => [p.pid, p.unit]))
-  const units = A.attributeGpu(gpu.procs, [], gpu.gpus, new Map(), pidUnits)
-  assert.equal(units.length, 1)
-  assert.equal(units[0].unit, `container:${CID}`)
-  assert.equal(units[0].gpu_mem_mb, 90000)
-  assert.deepEqual(units[0].gpu_indexes, [0])
+  // 必须走 scanProcesses：容器与服务在远程模式下是逐个进程展开的，
+  // 直接拿 parseProcs 的结果只能看到合并行，GPU 进程 pid 就查不到了。
+  const host = { snap: { procs: R.parseProcs(s.PROCS) } }
+  const pidUnits = new Map()
+  return A.scanProcesses(host).then((procs) => {
+    for (const p of procs) pidUnits.set(p.pid, p.unit)
+    const units = A.attributeGpu(gpu.procs, [], gpu.gpus, new Map(), pidUnits)
+    assert.equal(units.length, 1)
+    assert.equal(units[0].unit, `container:${CID}`)
+    assert.equal(units[0].gpu_mem_mb, 90000)
+    assert.deepEqual(units[0].gpu_indexes, [0])
+  })
+})
+
+test('远程 scanProcesses 展开容器与服务，合并普通进程', async () => {
+  // 容器和服务要逐个进程给出来，GPU 归因靠 pid 反查 unit；
+  // 普通进程上千个，合并成一行才传得动。
+  const host = { snap: { procs: R.parseProcs(sections().PROCS) } }
+  const procs = await A.scanProcesses(host)
+  const pids = procs.map((p) => p.pid)
+  assert.ok(pids.includes(37685), '容器里的 GPU 进程必须能按 pid 查到')
+  assert.ok(pids.includes(37686))
+  assert.equal(pids.filter((p) => p === 100 || p === 200).length, 2, '服务的两个进程都要展开')
+  const bash = procs.filter((p) => p.unit === 'proc:bash')
+  assert.equal(bash.length, 1, '普通进程合并成一行')
+  assert.equal(bash[0].proc_count, 3)
 })
 
 test('parseGpu 算出显存与功耗占比', () => {
