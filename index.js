@@ -1123,7 +1123,7 @@ export async function apply(ctx, config) {
   // Agent 工具
   // ------------------------------------------------------------------
   ctx.tools.register({
-    name: 'server_status',
+    name: 'multi_server_status',
     description: 'Read this server\'s current CPU, memory, GPU, disk and network usage, '
       + 'with the top services or containers behind each resource. '
       + 'Use when the user asks how the server is doing or why something feels slow.',
@@ -1197,7 +1197,7 @@ export async function apply(ctx, config) {
   })
 
   ctx.tools.register({
-    name: 'server_incidents',
+    name: 'multi_server_incidents',
     description: 'List past threshold breaches recorded by the server monitor, newest first, '
       + 'each with the value that breached and the service or container attributed as the cause. '
       + 'Use when the user asks what went wrong recently or wants to investigate past spikes.',
