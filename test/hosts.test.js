@@ -109,3 +109,17 @@ test('patch 条目 id 必须与原插件不同', async () => {
   assert.equal(id, 'multi-server-monitor', '插件 patch 条目 id 必须唯一')
   assert.notEqual(id, 'server-monitor', '不能与原插件共用 id')
 })
+
+test('客户端 locale 命名空间不能与原插件重复', async () => {
+  // 原插件注册的是 'server-monitor'。重复注册会让第二个插件的客户端同步失败，
+  // 表现为插件页提示「本页面插件未能完成同步」，并只加载了其中一个。
+  const { readFile } = await import('node:fs/promises')
+  const { fileURLToPath } = await import('node:url')
+  const { dirname, join } = await import('node:path')
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const src = await readFile(join(root, 'client.js'), 'utf8')
+  const ns = [...src.matchAll(/locale\.register\('([^']+)'/g)].map((m) => m[1])
+  assert.deepEqual(ns, ['multi-server-monitor'], 'locale 命名空间必须唯一且与本插件同名')
+  const bound = [...src.matchAll(/locale\.bind\('([^']+)'/g)].map((m) => m[1])
+  assert.deepEqual(bound, ns, 'register 与 bind 必须用同一个命名空间')
+})

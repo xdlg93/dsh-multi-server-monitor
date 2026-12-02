@@ -1808,8 +1808,10 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots', 'locale'],
       apply(ctx) {
-        ctx.effect(() => ctx.locale.register('server-monitor', { zh, en }), 'dsh-multi-server-monitor: locale')
-        const t = ctx.locale.bind('server-monitor')
+        // locale 命名空间必须全局唯一：原插件已占用 server-monitor，
+        // 复用会让第二个插件在注册时抛错，整个客户端同步失败。
+        ctx.effect(() => ctx.locale.register('multi-server-monitor', { zh, en }), 'dsh-multi-server-monitor: locale')
+        const t = ctx.locale.bind('multi-server-monitor')
 
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
