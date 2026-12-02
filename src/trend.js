@@ -12,6 +12,7 @@
 
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { localDayOf } from './day.js'
 import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
 
@@ -243,8 +244,9 @@ export async function buildTrend(opts) {
   } catch {
     return emptyTrend(range, spec, wanted, thresholds, now)
   }
-  const fromDay = new Date(fromMs).toISOString().slice(0, 10)
-  const toDay = new Date(toMs).toISOString().slice(0, 10)
+  // 文件名是本地日期，见 day.js
+  const fromDay = localDayOf(fromMs)
+  const toDay = localDayOf(toMs)
   files = files.filter((f) => {
     const d = dayOf(f)
     return d && d >= fromDay && d <= toDay

@@ -19,6 +19,7 @@ import { readdir } from 'node:fs/promises'
 import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
+import { localDayOf } from './day.js'
 
 /** 基线期长度：至少积累这么久才给推荐。 */
 export const BASELINE_MIN_HOURS = 24
@@ -355,10 +356,10 @@ export async function computeBaseline(opts) {
   const windowEnd = opts.startAt !== undefined && opts.startAt !== null
     ? opts.startAt + minHours * 3600000
     : null
-  const fromDay = windowEnd === null
-    ? null
-    : new Date(Math.max(0, opts.startAt) - 86400000).toISOString().slice(0, 10)
-  const toDay = windowEnd === null ? null : new Date(windowEnd).toISOString().slice(0, 10)
+  // 文件名里的日期是本地日期，这里也必须用本地日期去挑，
+  // 用 UTC 日期在东八区会漏掉或多算一整天的文件。
+  const fromDay = windowEnd === null ? null : localDayOf(Math.max(0, opts.startAt) - 86400000)
+  const toDay = windowEnd === null ? null : localDayOf(windowEnd)
   const keep = files.filter((f) => {
     if (fromDay === null) return true
     const m = f.match(/(\d{4}-\d{2}-\d{2})/)

@@ -17,6 +17,7 @@ import z from '@deepseek-ai/schemastery'
 
 import { Sampler } from './src/sampler.js'
 import { LocalHost, probeLocalCapabilities } from './src/host.js'
+import { localDay } from './src/day.js'
 import { buildTrend } from './src/trend.js'
 import { computeBaseline, RULES as BASELINE_RULES } from './src/baseline.js'
 import * as A from './src/alert.js'
@@ -335,9 +336,8 @@ export async function apply(ctx, config) {
   }
 
   async function writeMetrics(rec) {
-    const d = new Date()
-    const p = (n) => String(n).padStart(2, '0')
-    const day = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+    // 文件名用本地日期，读取端（baseline / trend）也统一用 localDay，见 src/day.js
+    const day = localDay(new Date())
     const { appendFile } = await import('node:fs/promises')
     await appendFile(
       join(dataDir, 'metrics', `metrics-${day}.jsonl`),
