@@ -35,14 +35,16 @@ const t0 = Date.now()
 await host.fetch()
 const probeMs = Date.now() - t0
 const s = new Sampler(host, host.caps)
+// 与 index.js 的远程路径一致：先取快照，等 300ms，再取一份
 await s.snapshot()
-await new Promise((r) => setTimeout(r, 800))
+await new Promise((r) => setTimeout(r, 300))
 await host.fetch()
 const rec = await s.sample({ host: 'probe', pss: false })
 
 const checks = [
   ['探针 5 秒内完成', probeMs < 5000, `${probeMs}ms`],
-  ['采样窗口用远端时间戳', rec.elapsed > 0.5 && rec.elapsed < 5, `${rec.elapsed}s`],
+  // 两份探针之间的真实间隔约 3 秒，如果退回本地计时会得到 0.3 秒
+  ['采样窗口用远端时间戳', rec.elapsed > 1.5 && rec.elapsed < 6, `${rec.elapsed}s`],
   ['CPU 有值', rec.cpu !== null && rec.cpu.util >= 0, JSON.stringify(rec.cpu?.util)],
   ['内存有值', rec.mem?.used_pct > 0, `${rec.mem?.used_pct}%`],
   ['磁盘有值', rec.disks.length > 0, `${rec.disks.length} 个挂载点`],
