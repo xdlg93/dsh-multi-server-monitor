@@ -1,0 +1,1525 @@
+/**
+ * dsh-multi-server-monitor Client 半：侧边栏「服务器」入口 + 监控看板。
+ *
+ * 数据来自 Host 的 /api/dsh-multi-server-monitor/*，每 30 秒刷新。
+ * 用户可以在这里改阈值、选推送目标，改完立即生效。
+ */
+window.__ModuleLoader__.load({
+  id: 'dsh-multi-server-monitor',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+
+    const API = '/api/dsh-multi-server-monitor'
+    const REFRESH_MS = 30000
+
+    const zh = {
+      nav: '服务器',
+      title: '服务器监控',
+      subtitle: '每 {sec} 秒采集一次',
+      refresh: '刷新',
+      refreshing: '采集中…',
+      loading: '读取中…',
+      noData: '还没有采集数据，首个采样点会在插件启动后约 2 秒内产生。',
+      stale: '数据已 {min} 分钟未更新',
+      error: '采集错误：{msg}',
+      overview: '实时概览',
+      overview: 'Overview',
+      cpu: 'CPU',
+      mem: '内存',
+      gpu: 'GPU',
+      disk: '磁盘',
+      net: '网络',
+      load: '负载',
+      iowait: 'IO 等待',
+      avail: '可用',
+      swap: 'Swap',
+      retrans: 'TCP 重传',
+      cores: '核',
+      topTitle: '资源占用 TOP',
+      topCpu: 'CPU 占用 TOP',
+      topMem: '内存占用 TOP',
+      topGpu: 'GPU 占用 TOP',
+      service: '服务',
+      share: 'Usage',
+      pidHint: '主进程 PID；+N 表示还有 N 个子进程',
+      type: '类型',
+      value: '数值',
+      incidents: '告警事件',
+      noIncidents: '暂无告警事件',
+      thresholds: '阈值设置',
+      thresholdsAdaptive: '⚠️ 初始估算值（{note}）。这些不是实测值，基线采集满 24 小时后会给出基于实测的推荐。',
+      thresholdsHint: '修改后下一轮采集（≤{sec} 秒）生效。',
+      warn: '告警',
+      crit: '严重',
+      save: '保存阈值',
+      saving: '保存中…',
+      saved: '已保存',
+      saveFailed: '保存失败：{reason}',
+      target: '推送目标',
+      targetHint: '超阈值时通过 DSH-IM 推送到这里。需先安装 DSH-IM 插件并配置目标。',
+      noTargets: '未检测到 DSH-IM 目标。请先安装 DSH-IM 插件，并在其设置页新建投递目标。',
+      targetSaved: '推送目标已保存',
+      targetFailed: '保存失败：{reason}',
+      save: '保存',
+      cause: '主因',
+      updated: '更新于 {time}',
+      pushLog: '最近推送',
+      noPush: '暂无推送记录',
+      incidentsMore: '仅显示最近 10 条，另有 {n} 条更早记录见 events.log',
+      diskNone: '没有可用的挂载点',
+      diskDetail: '{n} 块盘 · {used} / {total} · 余 {free} · inode {inode}%',
+      diskWorst: '最满 {mount} {pct}%',
+      baselineCollecting: '基线采集中',
+      baselineReady: '基线采集完成',
+      baselineAppliedTitle: '基线已应用',
+      baselineAppliedAt: '于 {when} 应用了 {n} 项',
+      baselineDismissed: '基线已忽略',
+      baselineRestart: '重新采集',
+      baselineRestarting: '正在重新采集…',
+      baselineChanged: '{n} 项与当前不同',
+      baselineProgress: '已采集 {done} / {total} 小时（{pct}%）',
+      baselineSamples: '样本 {n} / {expect}（覆盖率 {cov}%）',
+      baselineEta: '还需 {h} 小时，预计 {eta} 完成',
+      baselineApply: '应用推荐（{n} 项，其中 {changed} 项有变化）',
+      baselineApplyOne: '应用',
+      baselineRowApplied: '✓ 已应用',
+      baselineActionCol: '操作',
+      baselineApplying: '应用中…',
+      baselineProgressApplied: '已应用 {applied}/{total} 项，{changed} 项与当前不同',
+      baselineFailed: '应用失败：{msg}',
+      baselineHint: '推荐值只做建议，不会自动应用。应用后可在下方「阈值设置」里继续手动微调。',
+      policy: '告警策略',
+      policyHint: '控制什么时候推送、推多少。保存后下一轮采集生效。',
+      policyDailyLimit: '每日推送上限',
+      policyDailyLimitHint: '0 = 不限制；超限的事件仍记录但不推送',
+      policyCooldown: '冷却时间（分钟）',
+      policyCooldownHint: '同一指标多久内不重复推送',
+      policyForSamples: '连续超阈值次数',
+      policyForSamplesHint: '× 采集间隔（默认 60s）',
+      policyHysteresis: '回滞带（%）',
+      policyHysteresisHint: '降到 阈值-该值 以下才算恢复',
+      policyRecovery: '发送恢复通知',
+      trend: '历史趋势',
+      collapse: '收起',
+      expand: '展开',
+      trendError: '趋势数据读取失败：{msg}',
+      trendMeta: '{n} 个采样点，聚合为 {buckets} 个点（每点 {bucket} 分钟）',
+    }
+    const en = {
+      nav: 'Server',
+      title: 'Server monitor',
+      subtitle: 'Sampled every {sec} seconds',
+      refresh: 'Refresh',
+      refreshing: 'Sampling…',
+      loading: 'Loading…',
+      noData: 'No sample yet. The first one appears about 2 seconds after the plugin starts.',
+      stale: 'Data is {min} minutes old',
+      error: 'Collection error: {msg}',
+      cpu: 'CPU',
+      mem: 'Memory',
+      gpu: 'GPU',
+      disk: 'Disks',
+      net: 'Network',
+      load: 'Load',
+      iowait: 'IO wait',
+      avail: 'available',
+      swap: 'Swap',
+      retrans: 'TCP retrans',
+      cores: 'cores',
+      topTitle: 'Resource TOP',
+      topCpu: 'Top CPU',
+      topMem: 'Top Memory',
+      topGpu: 'Top GPU',
+      service: 'Service',
+      share: 'Usage',
+      pidHint: 'Main process PID; +N counts its child processes',
+      type: 'Type',
+      value: 'Value',
+      incidents: 'Incidents',
+      noIncidents: 'No incidents',
+      thresholds: 'Thresholds',
+      thresholdsAdaptive: 'Initial estimate ({note}), not measured. A data-driven recommendation appears after 24 hours.',
+      thresholdsHint: 'Changes apply on the next sample (within {sec} seconds).',
+      warn: 'Warn',
+      crit: 'Critical',
+      save: 'Save thresholds',
+      saving: 'Saving…',
+      saved: 'Saved',
+      saveFailed: 'Save failed: {reason}',
+      target: 'Alert destination',
+      targetHint: 'Threshold breaches are pushed here through DSH-IM. Install DSH-IM and configure a target first.',
+      noTargets: 'No DSH-IM target found. Install the DSH-IM plugin and create a delivery target in its settings.',
+      targetSaved: 'Alert destination saved',
+      targetFailed: 'Save failed: {reason}',
+      cause: 'Cause',
+      updated: 'Updated {time}',
+      pushLog: 'Recent pushes',
+      noPush: 'No pushes yet',
+      incidentsMore: 'Showing the latest 10; {n} earlier records are in events.log',
+      diskNone: 'No mounted filesystem',
+      diskDetail: '{n} disks · {used} / {total} · {free} free · inode {inode}%',
+      diskWorst: 'fullest {mount} {pct}%',
+      baselineCollecting: 'Collecting baseline',
+      baselineReady: 'Baseline ready',
+      baselineAppliedTitle: 'Baseline applied',
+      baselineAppliedAt: '{n} thresholds applied at {when}',
+      baselineDismissed: 'Baseline dismissed',
+      baselineRestart: 'Recollect',
+      baselineRestarting: 'Restarting baseline…',
+      baselineChanged: '{n} differ from current',
+      baselineProgress: '{done} / {total} hours collected ({pct}%)',
+      baselineSamples: '{n} / {expect} samples ({cov}% coverage)',
+      baselineEta: '{h} hours left, ready around {eta}',
+      baselineApply: 'Apply recommendations ({n}, {changed} change)',
+      baselineApplyOne: 'Apply',
+      baselineRowApplied: '✓ applied',
+      baselineActionCol: 'Action',
+      baselineApplying: 'Applying…',
+      baselineProgressApplied: '{applied}/{total} applied, {changed} differ from current',
+      baselineFailed: 'Apply failed: {msg}',
+      baselineHint: 'Suggestions are advisory and never applied automatically. Fine-tune them below afterwards.',
+      policy: 'Alert policy',
+      policyHint: 'Controls when and how often alerts are pushed. Effective on the next sample.',
+      policyDailyLimit: 'Daily push limit',
+      policyDailyLimitHint: '0 = unlimited; over-limit events are still recorded',
+      policyCooldown: 'Cooldown (minutes)',
+      policyCooldownHint: 'Do not push the same metric again within this window',
+      policyForSamples: 'Consecutive breaches',
+      policyForSamplesHint: '× sampling interval (60 s by default)',
+      policyHysteresis: 'Hysteresis (%)',
+      policyHysteresisHint: 'Recovery needs to drop below threshold minus this',
+      policyRecovery: 'Send recovery notices',
+      trend: 'History',
+      collapse: 'Collapse',
+      expand: 'Expand',
+      trendError: 'Could not load history: {msg}',
+      trendMeta: '{n} samples aggregated into {buckets} points ({bucket} min each)',
+    }
+
+    const METRIC_LABELS = {
+      'cpu.util': 'CPU 使用率', 'cpu.iowait': 'IO 等待', 'cpu.steal': 'CPU 被抢',
+      'load.per_core': '负载/核', 'mem.used_pct': '内存使用率', 'mem.psi_some': '内存压力',
+      'io.psi_some': 'IO 压力', 'swap.used_pct': 'Swap 使用率', 'net.retrans_pct': 'TCP 重传率',
+      'gpu.util': 'GPU 利用率', 'gpu.mem_pct': 'GPU 显存', 'gpu.temp': 'GPU 温度',
+      'gpu.power_pct': 'GPU 功耗', 'disk.used_pct': '磁盘使用率', 'disk.inode_pct': 'inode 使用率',
+      'disk.io_util': '磁盘繁忙度', 'disk.io_await': '磁盘等待',
+    }
+
+    /**
+     * 指标展示顺序：两处共用，保证「阈值设置」与「基线推荐」的行序一致。
+     *
+     * 按语义分组而不是字母序：
+     *   主机资源（CPU/内存/Swap） → GPU → 磁盘 → 负载与故障信号
+     * 字母序会把 cpu.steal 排在 cpu.util 前面，读起来没有逻辑。
+     */
+    const METRIC_ORDER = [
+      'cpu.util', 'mem.used_pct', 'swap.used_pct',
+      'gpu.util', 'gpu.mem_pct', 'gpu.temp', 'gpu.power_pct',
+      'disk.used_pct', 'disk.inode_pct', 'disk.io_util', 'disk.io_await',
+      'load.per_core', 'cpu.iowait', 'cpu.steal', 'mem.psi_some', 'io.psi_some',
+      'net.retrans_pct',
+    ]
+
+    /** 按 METRIC_ORDER 排序，未列出的按字母序接在最后。 */
+    function sortByMetricOrder(keys) {
+      const rank = (k) => {
+        const i = METRIC_ORDER.indexOf(k)
+        return i === -1 ? METRIC_ORDER.length : i
+      }
+      return [...keys].sort((a, b) => {
+        const d = rank(a) - rank(b)
+        return d !== 0 ? d : a.localeCompare(b)
+      })
+    }
+
+    const S = {
+      wrap: {
+        display: 'flex', flexDirection: 'column', gap: '18px',
+        padding: '20px 24px 48px', height: '100%', overflowY: 'auto',
+        fontSize: '13px', color: 'var(--dsw-alias-text-primary, inherit)',
+      },
+      header: { display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' },
+      h1: { margin: 0, fontSize: '17px', fontWeight: 600 },
+      sub: { fontSize: '12px', opacity: 0.6 },
+      row: { display: 'flex', gap: '12px', flexWrap: 'wrap' },
+      card: {
+        flex: '1 1 200px', minWidth: '170px',
+        border: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,.25))',
+        borderRadius: '10px', padding: '12px 14px',
+        background: 'var(--dsw-alias-bg-elevated, transparent)',
+      },
+      cardLabel: { fontSize: '12px', opacity: 0.6, marginBottom: '6px' },
+      big: { fontSize: '22px', fontWeight: 600, lineHeight: 1.2 },
+      small: { fontSize: '11px', opacity: 0.6, marginTop: '4px' },
+      section: { display: 'flex', flexDirection: 'column', gap: '8px' },
+      // 每个大区块的外框卡片
+      panel: {
+        display: 'flex', flexDirection: 'column', gap: '10px',
+        border: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,.25))',
+        borderRadius: '10px', padding: '14px 16px',
+        background: 'var(--dsw-alias-bg-elevated, transparent)',
+        // 窄屏（手机浏览器）下，表格里的固定宽度列会把卡片撑破：
+        // flex 子项默认 min-width:auto，必须显式归零才能让内部的滚动容器生效。
+        minWidth: 0,
+        boxSizing: 'border-box',
+        maxWidth: '100%',
+      },
+      // 表格横向滚动容器：列多时自己滚，不撑破卡片
+      tableWrap: {
+        width: '100%',
+        minWidth: 0,
+        overflowX: 'auto',
+        WebkitOverflowScrolling: 'touch',
+      },
+      panelHeader: {
+        display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap',
+      },
+      sectionTitle: { fontSize: '13px', fontWeight: 600, margin: 0 },
+      subTitle: { fontSize: '12px', fontWeight: 600, opacity: 0.75, marginTop: '2px' },
+      divider: {
+        height: '1px', margin: '6px 0',
+        background: 'var(--dsw-alias-border-subtle, rgba(128,128,128,.25))',
+      },
+      // 表格给一个最小宽度，窄屏时由外层 tableWrap 横向滚动，而不是压缩列
+      table: { width: '100%', minWidth: '420px', borderCollapse: 'collapse', fontSize: '12px' },
+      th: {
+        textAlign: 'left', padding: '6px 8px', opacity: 0.6, fontWeight: 500,
+        borderBottom: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,.25))',
+      },
+      td: { padding: '6px 8px', borderBottom: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,.12))' },
+      btn: {
+        padding: '5px 12px', borderRadius: '7px', fontSize: '12px', cursor: 'pointer',
+        border: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,.3))',
+        background: 'var(--dsw-alias-bg-elevated, transparent)',
+        color: 'inherit', fontFamily: 'inherit',
+      },
+      input: {
+        width: '76px', padding: '3px 6px', borderRadius: '6px', fontSize: '12px',
+        border: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,.3))',
+        background: 'transparent', color: 'inherit', fontFamily: 'inherit',
+      },
+      select: {
+        padding: '5px 8px', borderRadius: '7px', fontSize: '12px', maxWidth: '340px',
+        border: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,.3))',
+        background: 'transparent', color: 'inherit', fontFamily: 'inherit',
+      },
+      badge: (level) => ({
+        display: 'inline-block', padding: '1px 7px', borderRadius: '999px', fontSize: '11px',
+        background: level === 'critical' ? 'rgba(220,60,60,.16)' : 'rgba(230,150,30,.16)',
+        color: level === 'critical' ? '#d64545' : '#c07f18',
+      }),
+      bar: { height: '4px', borderRadius: '2px', background: 'rgba(128,128,128,.2)', marginTop: '6px', overflow: 'hidden' },
+      barFill: (pct, tone) => ({
+        height: '100%', width: `${Math.min(100, Math.max(0, pct || 0))}%`,
+        background: tone || 'var(--dsw-alias-accent, #4a7dff)',
+      }),
+      mono: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '11px' },
+      notice: {
+        padding: '8px 12px', borderRadius: '8px', fontSize: '12px',
+        background: 'rgba(230,150,30,.12)', color: '#c07f18',
+      },
+    }
+
+    const fmt = (v, d = 1) => {
+      if (v === null || v === undefined || Number.isNaN(v)) return '—'
+      const n = Number(v)
+      return d === 0 ? String(Math.round(n)) : n.toFixed(d)
+    }
+
+    function Card({ label, value, unit, detail, pct, tone, sub }) {
+      return h('div', { style: S.card },
+        h('div', { style: S.cardLabel }, label),
+        h('div', { style: S.big }, value,
+          unit ? h('span', { style: { fontSize: '13px', opacity: 0.6 } }, ` ${unit}`) : null),
+        pct !== undefined ? h('div', { style: S.bar }, h('div', { style: S.barFill(pct, tone) })) : null,
+        detail ? h('div', { style: S.small }, detail) : null,
+        sub ? h('div', { style: { fontSize: '11px', color: '#c07f18', marginTop: '3px' } }, sub) : null,
+      )
+    }
+
+    /**
+     * 磁盘卡片：合并成一张，与 CPU/内存/网络并列。
+     *
+     * 不罗列每个挂载点——一台机器可能挂十几个目录，全铺出来会把首屏撑爆。
+     * 只显示「最满的那一块」作为代表，详情里给出用了多少块盘、最低余量。
+     * 阈值判定仍然是逐挂载点的（归因里能点出具体目录），这里只做概览。
+     */
+    function DiskCard({ disks, t }) {
+      const valid = (disks || []).filter((d) => d.used_pct !== null && d.used_pct !== undefined)
+      if (valid.length === 0) {
+        return h(Card, { label: t('disk'), value: '—', detail: t('diskNone') })
+      }
+
+      // 按块设备去重：/、/tmp、/var/tmp 往往是同一个分区（/dev/nvme0n1p2），
+      // 直接求和会把同一块盘算好几遍，总容量严重虚高（本机实测 51.9T vs 实际 33T）。
+      // 同一块盘有多个挂载点时，只保留路径最短的那个（通常就是根挂载点）。
+      const byDev = new Map()
+      for (const d of valid) {
+        const key = d.block_dev || d.dev || d.mount
+        const prev = byDev.get(key)
+        if (!prev || d.mount.length < prev.mount.length) byDev.set(key, d)
+      }
+      const uniq = [...byDev.values()]
+
+      // 合计口径：所有不同块设备的已用 / 总容量
+      const totalBytes = uniq.reduce((a, d) => a + (d.total_bytes || 0), 0)
+      const usedBytes = uniq.reduce((a, d) => a + (d.used_bytes || 0), 0)
+      const availBytes = uniq.reduce((a, d) => a + (d.avail_bytes || 0), 0)
+      const usedPct = totalBytes > 0 ? (usedBytes / totalBytes) * 100 : 0
+
+      // inode 取所有挂载点里最紧的那个
+      const inodeMax = valid
+        .filter((d) => d.inode_pct !== null && d.inode_pct !== undefined)
+        .reduce((a, d) => Math.max(a, d.inode_pct), 0)
+
+      // 同时提示「最满的那块盘」——合计 9% 很健康，但某块盘可能已经 60%，
+      // 只看合计会漏掉单盘写满的风险。
+      const worst = uniq.reduce((a, b) => (b.used_pct > a.used_pct ? b : a))
+
+      const human = (bytes) => {
+        const g = bytes / 2 ** 30
+        return g >= 1024 ? `${(g / 1024).toFixed(1)} TiB` : `${g.toFixed(0)} GiB`
+      }
+
+      return h(Card, {
+        label: t('disk'),
+        value: fmt(usedPct, 1),
+        unit: '%',
+        pct: usedPct,
+        tone: usedPct > 85 ? '#d64545' : usedPct > 70 ? '#c07f18' : undefined,
+        detail: t('diskDetail', {
+          n: uniq.length,
+          used: human(usedBytes),
+          total: human(totalBytes),
+          free: human(availBytes),
+          inode: inodeMax ? fmt(inodeMax, 1) : '—',
+        }),
+        // 单盘告警：合计健康但某块盘偏高时，用副标题提示
+        sub: worst.used_pct >= 70
+          ? t('diskWorst', { mount: worst.mount, pct: fmt(worst.used_pct, 1) })
+          : null,
+      })
+    }
+
+    /** 一张排行表；外框与标题由调用方的卡片负责。 */
+    /**
+     * 排行表：服务名、类型、PID、数值、占比。
+     *
+     * 占比 = 该项数值 / 本表所有项数值之和，用进度条 + 百分比显示，
+     * 一眼能看出「是不是这一项独大」。PID 只列前几个，多进程服务显示 +N。
+     */
+    /**
+     * 可折叠的卡片外壳。
+     *
+     * 资源占用 TOP / 告警事件 / 阈值设置 / 基线采集都用它，
+     * 保证四个卡片的收起展开按钮位置、样式、持久化行为一致。
+     *
+     * 标题行只有「标题 + 按钮」；副信息（如「已采集 24.0 小时」）单独一行，
+     * 否则窄屏上会和标题挤在一起把按钮顶出去。
+     */
+    function CollapsiblePanel({ id, title, t, children, extra, defaultOpen = true }) {
+      const storageKey = 'dsh-multi-server-monitor.panel.' + id
+      const [open, setOpen] = React.useState(() => {
+        try {
+          const saved = localStorage.getItem(storageKey)
+          return saved === null ? defaultOpen : saved === '1'
+        } catch {
+          return defaultOpen
+        }
+      })
+      const toggle = () => {
+        setOpen((v) => {
+          const next = !v
+          try { localStorage.setItem(storageKey, next ? '1' : '0') } catch { /* 隐私模式下忽略 */ }
+          return next
+        })
+      }
+      return h('div', { style: S.panel },
+        h('div', { style: { ...S.panelHeader, cursor: 'pointer', flexWrap: 'nowrap' }, onClick: toggle },
+          h('div', { style: S.sectionTitle }, title),
+          h('button', {
+            style: {
+              ...S.btn, marginLeft: 'auto', padding: '2px 10px',
+              fontSize: '11px', flexShrink: 0,
+            },
+            onClick: (e) => { e.stopPropagation(); toggle() },
+            title: open ? t('collapse') : t('expand'),
+          }, open ? '▾ ' + t('collapse') : '▸ ' + t('expand')),
+        ),
+        extra ? h('div', { style: { ...S.small, marginTop: '-6px' } }, extra) : null,
+        open ? children : null,
+      )
+    }
+
+    function UnitTable({ rows, valueFn, valueOf, total, t }) {
+      if (!rows || rows.length === 0) return null
+
+      // 分母由调用方传入（全机总量），这样占比的含义是「占整台机器的多少」，
+      // 而不是「占这张表里的多少」。
+      // 表头与内容必须同对齐：数值列与 Usage 列右对齐，
+      // 否则表头贴左、数字贴右，看起来就是「标题和内容没对齐」。
+      const thR = { ...S.th, textAlign: 'right' }
+      return h('table', { style: S.table },
+        h('thead', null, h('tr', null,
+          h('th', { style: S.th }, t('service')),
+          h('th', { style: S.th }, t('type')),
+          h('th', { style: { ...S.th, width: '88px' }, title: t('pidHint') }, 'PID'),
+          h('th', { style: { ...thR, width: '96px' } }, t('value')),
+          h('th', { style: { ...thR, width: '72px' } }, t('share')),
+        )),
+        h('tbody', null, rows.map((u, i) => {
+          const v = Number(valueOf(u)) || 0
+          const pct = total > 0 ? (v / total) * 100 : 0
+          // 只显示主进程 PID，其余折叠成 +N。
+          // 一个服务/容器本来就是一串父子进程，列一串数字对用户没有用：
+          // 真要干预时只能用最顶层那个。
+          const pids = u.pids || []
+          const mainPid = u.main_pid ?? (pids.length > 0 ? pids[0] : null)
+          const extra = pids.length > 1 ? pids.length - 1 : 0
+          const pidText = mainPid === null
+            ? '—'
+            : String(mainPid) + (extra > 0 ? ` +${extra}` : '')
+          return h('tr', { key: i },
+            h('td', { style: S.td }, u.name, u.image ? h('div', { style: S.mono }, u.image) : null),
+            h('td', { style: S.td }, u.type),
+            h('td', { style: { ...S.td, ...S.mono, opacity: 0.75, width: '88px' } }, pidText),
+            h('td', { style: { ...S.td, textAlign: 'right', width: '96px' } }, valueFn(u)),
+            h('td', { style: { ...S.td, textAlign: 'right', opacity: 0.8, width: '72px' } },
+              pct >= 10 ? pct.toFixed(1) + '%' : pct.toFixed(2) + '%'),
+          )
+        })),
+      )
+    }
+
+    /** 资源占用排行：三张表合成一张卡片。 */
+    function TopPanel({ rec, t }) {
+      const cpuRows = rec.attr?.cpu_units || []
+      const memRows = rec.attr?.mem_units || []
+      const gpuRows = rec.attr?.gpu_units || []
+      if (cpuRows.length === 0 && memRows.length === 0 && gpuRows.length === 0) return null
+
+      // 全机总量：占比的含义是「占整台机器的多少」
+      const ncpu = Number(rec.ncpu) || 0
+      const memTotal = Number(rec.mem?.total) || 0
+      const gpuTotal = (rec.gpu || []).reduce((a, g) => a + (Number(g.mem_total_mb) || 0), 0)
+
+      // 三组用分割线隔开，每组 = 小标题 + 表格。
+      // 小标题与表格必须一起返回：早期版本只返回了标题，表格被丢掉，页面上只剩标题。
+      const groups = [
+        ['topCpu', cpuRows, (u) => `${fmt(u.cpu_cores, 2)} ${t('cores')}`, (u) => u.cpu_cores, ncpu],
+        ['topMem', memRows, (u) => `${fmt((u.mem_bytes || 0) / 2 ** 30, 1)} GiB`, (u) => u.mem_bytes, memTotal],
+        ['topGpu', gpuRows, (u) => `${fmt((u.gpu_mem_mb || 0) / 1024, 1)} GiB`, (u) => u.gpu_mem_mb, gpuTotal],
+      ].filter(([, rows]) => rows.length > 0)
+
+      const children = []
+      groups.forEach(([label, rows, valueFn, valueOf, total], i) => {
+        // 第一组之前不加线，之后每组前加一条
+        if (i > 0) children.push(h('div', { key: `hr-${label}`, style: S.divider }))
+        children.push(h('div', { key: label, style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+          h('div', { style: S.subTitle }, t(label)),
+          // 表格包滚动容器：窄屏时横向滚动，不撑破卡片
+          h('div', { style: S.tableWrap }, h(UnitTable, { rows, valueFn, valueOf, total, t })),
+        ))
+      })
+
+      return h(CollapsiblePanel, { id: 'top', title: t('topTitle'), t }, children)
+    }
+
+    function TargetPicker({ targets, available, current, onSave, t }) {
+      const [sel, setSel] = React.useState(current || '')
+      const [status, setStatus] = React.useState('')
+      React.useEffect(() => { setSel(current || '') }, [current])
+
+      if (!available) {
+        return h('div', { style: S.panel },
+          h('div', { style: S.panelHeader }, h('div', { style: S.sectionTitle }, t('target'))),
+          h('div', { style: S.notice }, t('noTargets')),
+        )
+      }
+      return h('div', { style: S.panel },
+        h('div', { style: S.panelHeader }, h('div', { style: S.sectionTitle }, t('target'))),
+        h('div', { style: S.small }, t('targetHint')),
+        h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+          h('select', {
+            style: S.select,
+            value: sel,
+            onChange: (e) => { setSel(e.target.value); setStatus('') },
+          },
+          h('option', { value: '' }, '—'),
+          targets.map((x) => h('option', {
+            key: `${x.botId}:${x.targetId}`,
+            value: `${x.botId}|${x.targetId}`,
+          }, `${x.name || x.targetId}  (${x.channel})`)),
+          ),
+          h('button', {
+            style: S.btn,
+            onClick: async () => {
+              const [botId, targetId] = sel ? sel.split('|') : ['', '']
+              try {
+                await onSave(botId, targetId)
+                setStatus(t('targetSaved'))
+              } catch (e) {
+                setStatus(t('targetFailed', { reason: String(e?.message ?? e) }))
+              }
+            },
+          }, t('save')),
+          status ? h('span', { style: S.small }, status) : null,
+        ),
+      )
+    }
+
+    // ------------------------------------------------------------------
+    // P0 基线：展示推荐阈值，用户确认后才应用
+    // ------------------------------------------------------------------
+
+    /**
+     * 基线提示条。
+     *
+     * 基线未满 24 小时时只显示进度；满了才显示推荐值与应用按钮。
+     * 绝不自动应用——用户不知道阈值什么时候变的，出问题时对不上号。
+     */
+    function BaselineBanner({ t, onApplied }) {
+      const [data, setData] = React.useState(null)
+      const [status, setStatus] = React.useState('')
+      const [busy, setBusy] = React.useState(false)
+      // 本次会话里已经应用过的指标，用于把行标成「✓ 已应用」。
+      // 从后端 appliedKeys 初始化，重新采集后由后端清空。
+      const [appliedKeys, setAppliedKeys] = React.useState(new Set())
+
+      const load = React.useCallback(async () => {
+        try {
+          const r = await fetch(API + '/baseline', { credentials: 'same-origin' })
+          const d = await r.json()
+          setData(d)
+          if (Array.isArray(d?.appliedKeys)) setAppliedKeys(new Set(d.appliedKeys))
+        } catch {
+          // 读不到保持原样
+        }
+      }, [])
+
+      React.useEffect(() => { load() }, [load])
+
+      const call = async (path, body) => {
+        setBusy(true)
+        try {
+          const r = await fetch(API + path, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body || {}),
+          })
+          const d = await r.json()
+          if (!r.ok) throw new Error(d?.error || ('HTTP ' + r.status))
+          await load()
+          onApplied && onApplied()
+          return d
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      if (!data) return null
+
+      // 接口返回 { startAt, status, result, appliedAt, appliedKeys }。
+      // result 里是 computeBaseline 的统计与推荐。
+      const state = data.status || 'collecting'
+      const res = data.result || {}
+      // 与「阈值设置」共用同一顺序，两处行序一致
+      const recMap = res.recommendations || {}
+      const recs = sortByMetricOrder(Object.keys(recMap)).map((k) => [k, recMap[k]])
+      const changed = recs.filter(([, v]) => v.changed)
+
+      const apply = async (keys) => {
+        setStatus('')
+        try {
+          const d = await call('/baseline/apply', { keys })
+          // 只更新累积集合，不弹一次性提示——标题会实时显示 N/总数，
+          // 行内标记也一起变绿，两者同源就不会对不上。
+          setAppliedKeys((prev) => new Set([...prev, ...(d.applied || [])]))
+        } catch (e) {
+          // 失败必须说清楚，这是异常状态，不能静默
+          setStatus(t('baselineFailed', { msg: String(e?.message ?? e) }))
+        }
+      }
+
+      const restart = async () => {
+        setStatus(t('baselineRestarting'))
+        try {
+          await call('/baseline/restart')
+          setStatus('')
+        } catch (e) {
+          setStatus(t('baselineFailed', { msg: String(e?.message ?? e) }))
+        }
+      }
+
+      const restartBtn = h('button', {
+        style: { ...S.btn, padding: '3px 10px' },
+        disabled: busy,
+        onClick: restart,
+      }, t('baselineRestart'))
+
+      // dismissed：只留一行入口，点一下重新开始采集
+      if (state === 'dismissed') {
+        return h('div', {
+          style: { ...S.small, cursor: 'pointer', opacity: 0.6, display: 'flex', gap: '6px', alignItems: 'center' },
+          onClick: restart,
+        }, t('baselineDismissed'), h('span', { style: { textDecoration: 'underline' } }, t('baselineRestart')))
+      }
+
+      // applied：已应用摘要
+      if (state === 'applied') {
+        const when = data.appliedAt
+          ? new Date(data.appliedAt).toLocaleString('zh-CN', {
+            month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+          })
+          : '—'
+        return h(CollapsiblePanel, {
+          id: 'baseline',
+          title: t('baselineAppliedTitle'),
+          t,
+          extra: t('baselineAppliedAt', { when, n: appliedKeys.size || (data.appliedKeys || []).length }),
+        },
+          h('div', { style: { display: 'flex', gap: '8px' } }, restartBtn),
+          status ? h('div', { style: S.small }, status) : null,
+        )
+      }
+
+      // collecting：进度条 + 剩余时间
+      if (state === 'collecting' || !res.ready) {
+        const pct = res.progress_pct ?? 0
+        const spanH = res.span_hours ?? 0
+        const needH = res.min_hours ?? 24
+        const remainH = Math.max(0, needH - spanH)
+        const endAt = res.end_at ? new Date(res.end_at) : null
+        const eta = endAt
+          ? endAt.toLocaleString('zh-CN', {
+            month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+          })
+          : '—'
+        return h(CollapsiblePanel, {
+          id: 'baseline',
+          title: t('baselineCollecting'),
+          t,
+        },
+          h('div', { style: S.small }, t('baselineProgress', {
+            done: spanH.toFixed(1), total: needH, pct,
+          })),
+          h('div', { style: { ...S.bar, marginTop: 0, height: '6px' } },
+            h('div', { style: S.barFill(pct) })),
+          h('div', { style: S.small }, t('baselineSamples', {
+            n: res.samples ?? 0, expect: res.expected_samples ?? 0, cov: res.coverage_pct ?? 0,
+          })),
+          remainH > 0 ? h('div', { style: S.small }, t('baselineEta', { h: remainH.toFixed(1), eta })) : null,
+          res.reason && remainH <= 0 ? h('div', { style: S.notice }, res.reason) : null,
+          status ? h('div', { style: S.small }, status) : null,
+        )
+      }
+
+      // ready：推荐对比表
+      return h(CollapsiblePanel, {
+        id: 'baseline',
+        title: t('baselineReady'),
+        t,
+        // 标题显示累积进度：与行内绿色标记同源（都读 appliedKeys），
+        // 刷新后从后端恢复，不会出现「提示说 1 项、实际绿了 2 项」的歧义。
+        extra: t('baselineProgressApplied', {
+          applied: appliedKeys.size,
+          total: recs.length,
+          changed: changed.length,
+        }),
+      },
+        h('div', { style: S.tableWrap }, h('table', { style: S.table },
+          h('thead', null, h('tr', null,
+            h('th', { style: S.th }, '指标'),
+            h('th', { style: S.th }, '基线 P95'),
+            h('th', { style: S.th }, '基线峰值'),
+            h('th', { style: S.th }, '当前 warn/crit'),
+            h('th', { style: S.th }, '建议 warn/crit'),
+            h('th', { style: { ...S.th, textAlign: 'right', width: '72px' } }, t('baselineActionCol')),
+          )),
+          h('tbody', null, recs.map(([k, v]) => h('tr', { key: k },
+            h('td', { style: S.td },
+              v.label,
+              v.changed ? h('span', {
+                style: { marginLeft: '6px', fontSize: '10px', color: '#c07f18' },
+              }, '●') : null,
+            ),
+            h('td', { style: S.td }, v.stats.p95 === null ? '—' : v.stats.p95 + (v.unit || '')),
+            h('td', { style: S.td }, v.stats.max === null ? '—' : v.stats.max + (v.unit || '')),
+            h('td', { style: { ...S.td, opacity: 0.55 } },
+              (v.current.warn ?? '—') + ' / ' + (v.current.crit ?? '—')),
+            h('td', { style: { ...S.td, fontWeight: 600 } }, v.warn + ' / ' + v.crit),
+            h('td', { style: { ...S.td, textAlign: 'right' } },
+              // 单项应用：只写这一项的阈值，不改变基线状态，
+              // 用户可以逐项确认，像审阅清单一样。
+              appliedKeys.has(k)
+                ? h('span', { style: { fontSize: '11px', color: '#10b981' } }, t('baselineRowApplied'))
+                : h('button', {
+                  style: { ...S.btn, padding: '1px 8px', fontSize: '11px' },
+                  disabled: busy,
+                  onClick: () => apply([k]),
+                }, t('baselineApplyOne'))),
+          ))),
+        )),
+        h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+          // 只保留一个应用按钮。原先的「应用 N 项变更」与「全部应用」在
+          // 所有指标都有变化时完全等价；有指标没变化时，应用它的推荐值
+          // 也只是写回原值，等于没操作——两个按钮没有实际区别。
+          // 表格里用 ● 标出会变化的项，用户仍能看出影响范围。
+          h('button', { style: S.btn, disabled: busy, onClick: () => apply(recs.map(([k]) => k)) },
+            t('baselineApply', { n: recs.length, changed: changed.length })),
+          restartBtn,
+          status ? h('span', { style: S.small }, status) : null,
+        ),
+        h('div', { style: S.small }, t('baselineHint')),
+      )
+    }
+
+    // ------------------------------------------------------------------
+    // 告警策略编辑
+    // ------------------------------------------------------------------
+
+    function PolicyEditor({ policy, onSave, t }) {
+      const [draft, setDraft] = React.useState(policy || {})
+      const [status, setStatus] = React.useState('')
+      React.useEffect(() => { setDraft(policy || {}) }, [policy])
+
+      const set = (k, v) => { setDraft((d) => ({ ...d, [k]: v })); setStatus('') }
+
+      const field = (key, label, hint, opts = {}) => h('div', {
+        style: { display: 'flex', flexDirection: 'column', gap: '3px' },
+      },
+      h('label', { style: { fontSize: '12px', opacity: 0.7 } }, label),
+      h('input', {
+        type: 'number',
+        min: opts.min ?? 0,
+        max: opts.max ?? 10000,
+        step: opts.step ?? 1,
+        style: { ...S.input, width: '96px' },
+        value: draft[key] ?? '',
+        onChange: (e) => set(key, e.target.value === '' ? '' : Number(e.target.value)),
+      }),
+      hint ? h('span', { style: { fontSize: '11px', opacity: 0.5 } }, hint) : null,
+      )
+
+      return h('div', { style: S.panel },
+        h('div', { style: S.panelHeader }, h('div', { style: S.sectionTitle }, t('policy'))),
+        h('div', { style: S.small }, t('policyHint')),
+        h('div', { style: { display: 'flex', gap: '18px', flexWrap: 'wrap', alignItems: 'flex-start' } },
+          field('dailyLimit', t('policyDailyLimit'), t('policyDailyLimitHint'), { min: 0, max: 1000 }),
+          field('cooldownMinutes', t('policyCooldown'), t('policyCooldownHint'), { min: 0, max: 10080 }),
+          field('forSamples', t('policyForSamples'), t('policyForSamplesHint'), { min: 1, max: 1440 }),
+          field('hysteresisPct', t('policyHysteresis'), t('policyHysteresisHint'), { min: 0, max: 50 }),
+          h('label', {
+            style: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', marginTop: '20px' },
+          },
+          h('input', {
+            type: 'checkbox',
+            checked: Boolean(draft.notifyRecovery),
+            onChange: (e) => set('notifyRecovery', e.target.checked),
+          }),
+          t('policyRecovery'),
+          ),
+        ),
+        h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center' } },
+          h('button', {
+            style: S.btn,
+            onClick: async () => {
+              setStatus(t('saving'))
+              try {
+                await onSave(draft)
+                setStatus(t('saved'))
+              } catch (e) {
+                setStatus(t('saveFailed', { reason: String(e?.message ?? e) }))
+              }
+            },
+          }, t('save')),
+          status ? h('span', { style: S.small }, status) : null,
+        ),
+      )
+    }
+
+    function ThresholdEditor({ thresholds, onSave, t, intervalSec, note }) {
+      const [draft, setDraft] = React.useState({})
+      const [status, setStatus] = React.useState('')
+      React.useEffect(() => { setDraft(thresholds || {}) }, [thresholds])
+
+      const set = (k, field, v) => {
+        setDraft((d) => ({ ...d, [k]: { ...d[k], [field]: v === '' ? null : Number(v) } }))
+        setStatus('')
+      }
+
+      return h(CollapsiblePanel, {
+        id: 'thresholds',
+        title: t('thresholds'),
+        t,
+        // 默认收起：17 行阈值表很长
+        defaultOpen: false,
+      },
+        h('div', { style: S.small }, t('thresholdsHint', { sec: intervalSec })),
+        // 首次安装时阈值是按机器规格估算的，不是实测值
+        note ? h('div', { style: { ...S.small, color: '#c07f18' } }, t('thresholdsAdaptive', { note })) : null,
+        h('div', { style: S.tableWrap }, h('table', { style: S.table },
+          h('thead', null, h('tr', null,
+            h('th', { style: S.th }, '指标'),
+            h('th', { style: S.th }, t('warn')),
+            h('th', { style: S.th }, t('crit')),
+          )),
+          h('tbody', null, sortByMetricOrder(Object.keys(draft)).map((k) => h('tr', { key: k },
+            h('td', { style: S.td }, METRIC_LABELS[k] || k),
+            h('td', { style: S.td }, h('input', {
+              style: S.input, type: 'number', step: 'any',
+              value: draft[k]?.warn ?? '',
+              onChange: (e) => set(k, 'warn', e.target.value),
+            })),
+            h('td', { style: S.td }, h('input', {
+              style: S.input, type: 'number', step: 'any',
+              value: draft[k]?.crit ?? '',
+              onChange: (e) => set(k, 'crit', e.target.value),
+            })),
+          ))),
+        )),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px' } },
+          h('button', {
+            style: S.btn,
+            onClick: async () => {
+              setStatus(t('saving'))
+              try {
+                await onSave(draft)
+                setStatus(t('saved'))
+              } catch (e) {
+                setStatus(t('saveFailed', { reason: String(e?.message ?? e) }))
+              }
+            },
+          }, t('save')),
+          status ? h('span', { style: S.small }, status) : null,
+        ),
+      )
+    }
+
+    function Panel({ t }) {
+      const [data, setData] = React.useState(null)
+      const [targets, setTargets] = React.useState({ available: false, targets: [] })
+      const [tick, setTick] = React.useState(0)
+      const [loadError, setLoadError] = React.useState('')
+      const [refreshing, setRefreshing] = React.useState(false)
+
+      React.useEffect(() => {
+        let alive = true
+        async function load() {
+          try {
+            const r = await fetch(`${API}/summary`, { credentials: 'same-origin' })
+            if (!r.ok) throw new Error(`HTTP ${r.status}`)
+            const d = await r.json()
+            if (alive) { setData(d); setLoadError('') }
+          } catch (e) {
+            if (alive) setLoadError(String(e?.message ?? e))
+          }
+        }
+        load()
+        const id = setInterval(load, REFRESH_MS)
+        return () => { alive = false; clearInterval(id) }
+      }, [tick])
+
+      React.useEffect(() => {
+        let alive = true
+        fetch(`${API}/targets`, { credentials: 'same-origin' })
+          .then((r) => r.json())
+          .then((d) => { if (alive) setTargets(d) })
+          .catch(() => {})
+        return () => { alive = false }
+      }, [tick])
+
+      const savePolicy = async (policy) => {
+        const r = await fetch(API + '/config', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ policy }),
+        })
+        const d = await r.json()
+        if (!r.ok) throw new Error(d?.error || ('HTTP ' + r.status))
+        setTick((x) => x + 1)
+      }
+
+      const saveThresholds = async (thresholds) => {
+        const r = await fetch(`${API}/thresholds`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ thresholds }),
+        })
+        const d = await r.json()
+        if (!r.ok) throw new Error(d?.error || `HTTP ${r.status}`)
+        setTick((x) => x + 1)
+      }
+
+      if (loadError && !data) {
+        return h('div', { style: S.wrap }, h('div', { style: S.sub }, `${t('loading')} ${loadError}`))
+      }
+      if (!data) return h('div', { style: S.wrap }, h('div', { style: S.sub }, t('loading')))
+      if (!data.ok) {
+        return h('div', { style: S.wrap },
+          h('div', { style: S.h1 }, t('title')),
+          h('div', { style: S.small }, t('noData')),
+          data.error ? h('div', { style: S.notice }, t('error', { msg: data.error })) : null,
+        )
+      }
+
+      const rec = data.record
+      const cpu = rec.cpu || {}
+      const mem = rec.mem || {}
+      const tcp = rec.net?.tcp || {}
+      const gpus = rec.gpu || []
+      const intervalSec = data.interval_seconds || 60
+      const ageMin = rec.ts_ms ? (Date.now() - rec.ts_ms) / 60000 : null
+      const stale = ageMin !== null && ageMin > (intervalSec * 3) / 60
+      const currentTarget = data.alert?.botId && data.alert?.targetId
+        ? `${data.alert.botId}|${data.alert.targetId}` : ''
+
+      const saveTarget = async (botId, targetId) => {
+        const r = await fetch(`${API}/config`, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ botId, targetId }),
+        })
+        const d = await r.json()
+        if (!r.ok) throw new Error(d?.error || `HTTP ${r.status}`)
+        setTick((x) => x + 1)
+      }
+
+      return h('div', { style: S.wrap },
+        h('div', { style: S.header },
+          h('div', { style: S.h1 }, t('title')),
+          h('div', { style: S.sub }, t('subtitle', { sec: intervalSec })),
+          h('div', { style: S.sub }, `${rec.host} · ${rec.ncpu} ${t('cores')}`),
+          h('button', {
+            style: { ...S.btn, marginLeft: 'auto', opacity: refreshing ? 0.6 : 1 },
+            disabled: refreshing,
+            onClick: async () => {
+              // 点刷新要真的重新采一次，而不是把内存里的旧记录再读一遍
+              setRefreshing(true)
+              try {
+                await fetch(API + '/refresh', {
+                  method: 'POST',
+                  credentials: 'same-origin',
+                  headers: { 'content-type': 'application/json' },
+                  body: '{}',
+                })
+              } catch {
+                // 采集失败也继续重读，至少能显示错误
+              }
+              setTick((x) => x + 1)
+              setRefreshing(false)
+            },
+          }, refreshing ? t('refreshing') : t('refresh')),
+        ),
+        stale ? h('div', { style: S.notice }, t('stale', { min: fmt(ageMin, 0) })) : null,
+        data.error ? h('div', { style: S.notice }, t('error', { msg: data.error })) : null,
+
+
+        // 实时概览：主机四卡与 GPU 放在同一张大卡片里，避免 GPU 只有小卡片没有归属
+        h('div', { style: S.panel },
+          h('div', { style: S.panelHeader }, h('div', { style: S.sectionTitle }, t('overview'))),
+          h('div', { style: S.row },
+            h(Card, {
+              label: t('cpu'), value: fmt(cpu.util, 1), unit: '%', pct: cpu.util,
+              detail: `${t('iowait')} ${fmt(cpu.iowait, 1)}% · ${t('load')} ${fmt(rec.load?.load1, 2)}`,
+            }),
+            h(Card, {
+              label: t('mem'), value: fmt(mem.used_pct, 1), unit: '%', pct: mem.used_pct,
+              detail: `${t('avail')} ${fmt((mem.avail || 0) / 2 ** 30, 0)} GiB`
+                + (mem.swap_used_pct !== null && mem.swap_used_pct !== undefined
+                  ? ` · ${t('swap')} ${fmt(mem.swap_used_pct, 0)}%` : ''),
+            }),
+            h(Card, {
+              label: t('net'), value: fmt(tcp.retrans_pct, 2), unit: '%',
+              pct: tcp.retrans_pct ? Math.min(100, tcp.retrans_pct * 20) : 0,
+              detail: `${t('retrans')} · ${tcp.curr_estab ?? '—'} conn`,
+            }),
+            h(DiskCard, { disks: rec.disks || [], t }),
+          ),
+          gpus.length > 0 ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+            h('div', { style: S.subTitle }, t('gpu')),
+            h('div', { style: S.row }, gpus.map((g) => h(Card, {
+              key: g.index,
+              label: `GPU ${g.index}`,
+              value: fmt(g.mem_used_pct, 1), unit: '%',
+              pct: g.mem_used_pct,
+              detail: `util ${fmt(g.util_pct, 0)}% · ${fmt(g.temp_c, 0)}°C · ${fmt(g.power_w, 0)}W`,
+            }))),
+          ) : null,
+        ),
+
+        h(TrendSection, { t, thresholds: data.thresholds }),
+
+        h(TopPanel, { rec, t }),
+
+        h(CollapsiblePanel, { id: 'incidents', title: t('incidents'), t },
+          (data.push_log || []).length === 0
+            ? h('div', { style: S.small }, t('noPush'))
+            : h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+              // 只显示最近 10 条：更早的记录去 events.log 查
+              h('div', { style: S.tableWrap }, h('table', { style: S.table },
+                h('thead', null, h('tr', null,
+                  h('th', { style: S.th }, '时间'),
+                  h('th', { style: S.th }, '指标'),
+                  h('th', { style: S.th }, '结果'),
+                )),
+                h('tbody', null, [...(data.push_log || [])].reverse().slice(0, 10).map((p, i) => h('tr', { key: i },
+                  h('td', { style: S.td }, String(p.at || '').replace('T', ' ').slice(5, 16)),
+                  h('td', { style: S.td }, (p.alerts || []).join(', ')),
+                  h('td', { style: S.td }, p.status + (p.reason ? ` (${p.reason})` : '')),
+                ))),
+              )),
+              (data.push_log || []).length > 10
+                ? h('div', { style: S.small }, t('incidentsMore', { n: (data.push_log || []).length - 10 }))
+                : null,
+            ),
+        ),
+
+        h(PolicyEditor, {
+          policy: data.alert?.policy || {},
+          onSave: savePolicy,
+          t,
+        }),
+
+        h(TargetPicker, {
+          targets: targets.targets || [],
+          available: Boolean(targets.available),
+          current: currentTarget,
+          onSave: saveTarget,
+          t,
+        }),
+
+        h(BaselineBanner, { t, onApplied: () => setTick((x) => x + 1) }),
+
+        h(ThresholdEditor, {
+          thresholds: data.thresholds,
+          onSave: saveThresholds,
+          t,
+          intervalSec,
+        }),
+
+        h('div', { style: S.small }, t('updated', {
+          time: String(rec.ts || '').replace('T', ' ').slice(5, 19),
+        })),
+      )
+    }
+
+
+    // ------------------------------------------------------------------
+    // 趋势图：纯 SVG 手写，不引入图表库（客户端插件只能 require React）
+    // ------------------------------------------------------------------
+
+    const RANGE_LABELS = {
+      '1h': '1 小时', '6h': '6 小时', '24h': '24 小时', '7d': '7 天', '30d': '30 天',
+    }
+    const CHART_COLORS = {
+      'cpu.util': '#3b82f6', 'mem.used_pct': '#8b5cf6', 'gpu.util': '#10b981',
+      'gpu.mem_pct': '#f59e0b', 'gpu.temp': '#ef4444', 'cpu.iowait': '#06b6d4',
+      'load.per_core': '#6366f1', 'swap.used_pct': '#ec4899', 'net.retrans_pct': '#14b8a6',
+      'net.rx_mbps': '#0ea5e9', 'net.tx_mbps': '#f97316', 'gpu.power_pct': '#a855f7',
+      'disk.used_pct': '#84cc16',
+    }
+    // 默认选中并在图例里排最前的 5 个核心指标
+    const DEFAULT_CHART_METRICS = [
+      'cpu.util', 'mem.used_pct', 'gpu.util', 'gpu.mem_pct', 'disk.used_pct',
+    ]
+    // 图例排序：核心指标排前，其余按这个顺序补在后面
+    const METRIC_PRIORITY = [
+      'cpu.util', 'mem.used_pct', 'gpu.util', 'gpu.mem_pct', 'disk.used_pct',
+      'cpu.iowait', 'load.per_core', 'swap.used_pct',
+      'net.retrans_pct', 'net.rx_mbps', 'net.tx_mbps',
+      'gpu.temp', 'gpu.power_pct',
+    ]
+    /** 按优先级排序：核心指标在前，未列出的按原顺序接在后面。 */
+    function sortMetrics(list) {
+      const rank = (m) => {
+        const i = METRIC_PRIORITY.indexOf(m)
+        return i === -1 ? METRIC_PRIORITY.length : i
+      }
+      return [...list].sort((a, b) => {
+        const d = rank(a) - rank(b)
+        return d !== 0 ? d : list.indexOf(a) - list.indexOf(b)
+      })
+    }
+
+    function chartNum(v, unit) {
+      if (v === null || v === undefined || Number.isNaN(v)) return '—'
+      const n = Number(v)
+      let s
+      if (Math.abs(n) >= 100) s = String(Math.round(n))
+      else if (Math.abs(n) >= 10) s = n.toFixed(1)
+      else s = n.toFixed(2)
+      return unit ? s + unit : s
+    }
+
+    function chartTime(ms, range) {
+      const d = new Date(ms)
+      const p = (n) => String(n).padStart(2, '0')
+      if (range === '7d' || range === '30d') return p(d.getMonth() + 1) + '-' + p(d.getDate())
+      return p(d.getHours()) + ':' + p(d.getMinutes())
+    }
+
+    /** 序列 → SVG path。遇到 null 断开，不把缺口连成直线。 */
+    function buildPath(values, xOf, yOf) {
+      let d = ''
+      let pen = false
+      for (let i = 0; i < values.length; i += 1) {
+        const v = values[i]
+        if (v === null || v === undefined) { pen = false; continue }
+        const x = xOf(i)
+        const y = yOf(v)
+        if (Number.isNaN(x) || Number.isNaN(y)) { pen = false; continue }
+        d += (pen ? 'L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1)
+        pen = true
+      }
+      return d
+    }
+
+    /** 最大值向上取整到好看的刻度（1/2/5 × 10^n）。 */
+    function niceCeil(v) {
+      if (v <= 0) return 1
+      const exp = Math.floor(Math.log10(v))
+      const base = Math.pow(10, exp)
+      const norm = v / base
+      const mult = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10
+      return mult * base
+    }
+
+    function TrendChart({ data, range, selected, hoverIndex, onHover, height }) {
+      const H = height || 200
+      const padL = 44, padR = 12, padT = 10, padB = 22
+
+      // 宽度跟随容器实测值，而不是写死 800。
+      // 写死时容器更宽（如 1200px）会左右各留白，鼠标落在留白区算出的索引全错，
+      // 表现为「悬停点与选中点越靠两边偏移越大」。
+      const wrapRef = React.useRef(null)
+      const [W, setW] = React.useState(800)
+      React.useEffect(() => {
+        const el = wrapRef.current
+        if (!el || typeof ResizeObserver === 'undefined') return undefined
+        const ro = new ResizeObserver((entries) => {
+          const w = entries[0]?.contentRect?.width
+          if (w) setW((prev) => (Math.abs(prev - Math.round(w)) > 1 ? Math.max(320, Math.round(w)) : prev))
+        })
+        ro.observe(el)
+        const first = el.getBoundingClientRect().width
+        if (first) setW(Math.max(320, Math.round(first)))
+        return () => ro.disconnect()
+      }, [])
+
+      const innerW = Math.max(1, W - padL - padR)
+      const innerH = H - padT - padB
+
+      const hasData = Boolean(data && data.timestamps && data.timestamps.length
+        && selected.some((m) => (data.series[m]?.avg || []).some((v) => v !== null)))
+
+      let yMax = 0
+      if (hasData) {
+        for (const m of selected) {
+          for (const v of data.series[m]?.max || []) {
+            if (v !== null && v > yMax) yMax = v
+          }
+          const th = data.meta?.[m]?.threshold
+          if (th && th.crit !== null && th.crit !== undefined && th.crit > yMax) yMax = th.crit
+        }
+      }
+      if (yMax <= 0) yMax = 1
+      const allPercent = selected.length > 0
+        && selected.every((m) => data?.meta?.[m]?.unit === '%')
+      yMax = allPercent ? Math.max(yMax, 100) : niceCeil(yMax)
+
+      const n = hasData ? data.timestamps.length : 0
+      const xOf = (i) => padL + (n <= 1 ? 0 : (i / (n - 1)) * innerW)
+      const yOf = (v) => padT + innerH - (Math.min(v, yMax) / yMax) * innerH
+
+      const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => ({
+        y: padT + innerH - f * innerH,
+        label: chartNum(f * yMax, ''),
+      }))
+
+      const xTicks = []
+      if (hasData) {
+        const step = Math.max(1, Math.floor(n / 5))
+        for (let i = 0; i < n; i += step) {
+          xTicks.push({ x: xOf(i), label: chartTime(data.timestamps[i], range) })
+        }
+      }
+
+      const hover = (hoverIndex !== null && hoverIndex !== undefined && hasData)
+        ? { i: hoverIndex, x: xOf(hoverIndex) }
+        : null
+
+      const children = []
+      yTicks.forEach((tk, i) => {
+        children.push(h('line', {
+          key: 'gy' + i, x1: padL, x2: W - padR, y1: tk.y, y2: tk.y,
+          stroke: 'currentColor', strokeOpacity: 0.1, strokeWidth: 1,
+        }))
+        children.push(h('text', {
+          key: 'ty' + i, x: padL - 6, y: tk.y + 3.5, textAnchor: 'end',
+          fontSize: 10, fill: 'currentColor', fillOpacity: 0.45,
+        }, tk.label))
+      })
+      xTicks.forEach((tk, i) => {
+        children.push(h('text', {
+          key: 'tx' + i, x: tk.x, y: H - 6, textAnchor: 'middle',
+          fontSize: 10, fill: 'currentColor', fillOpacity: 0.45,
+        }, tk.label))
+      })
+      selected.forEach((m) => {
+        const th = data?.meta?.[m]?.threshold
+        if (!th || th.warn === null || th.warn === undefined) return
+        const y = yOf(th.warn)
+        children.push(h('line', {
+          key: 'th-' + m, x1: padL, x2: W - padR, y1: y, y2: y,
+          stroke: CHART_COLORS[m] || '#888', strokeOpacity: 0.35,
+          strokeWidth: 1, strokeDasharray: '4 4',
+        }))
+      })
+      if (hasData) {
+        selected.forEach((m) => {
+          const series = data.series[m]
+          if (!series) return
+          const d = buildPath(series.avg, xOf, yOf)
+          if (!d) return
+          children.push(h('path', {
+            key: 'p-' + m, d, fill: 'none',
+            stroke: CHART_COLORS[m] || '#888', strokeWidth: 1.6,
+            strokeLinejoin: 'round', strokeLinecap: 'round',
+            vectorEffect: 'non-scaling-stroke',
+          }))
+        })
+      }
+      if (hover) {
+        children.push(h('line', {
+          key: 'hv', x1: hover.x, x2: hover.x, y1: padT, y2: padT + innerH,
+          stroke: 'currentColor', strokeOpacity: 0.25, strokeWidth: 1,
+        }))
+        selected.forEach((m) => {
+          const v = data.series[m]?.avg?.[hover.i]
+          if (v === null || v === undefined) return
+          children.push(h('circle', {
+            key: 'dt-' + m, cx: hover.x, cy: yOf(v), r: 3,
+            fill: CHART_COLORS[m] || '#888',
+            stroke: 'var(--dsw-alias-bg-elevated, #fff)', strokeWidth: 1.5,
+          }))
+        })
+      }
+      if (!hasData) {
+        children.push(h('text', {
+          key: 'empty', x: W / 2, y: H / 2, textAnchor: 'middle',
+          fontSize: 12, fill: 'currentColor', fillOpacity: 0.4,
+        }, '这个时间范围内没有数据'))
+      }
+
+      return h('div', { ref: wrapRef, style: { width: '100%', height: H + 'px' } },
+      h('svg', {
+        viewBox: '0 0 ' + W + ' ' + H,
+        // viewBox 宽度已等于容器宽度，缩放比恒为 1，坐标可直接换算
+        preserveAspectRatio: 'none',
+        style: { width: '100%', height: H + 'px', display: 'block', overflow: 'visible' },
+        onMouseLeave: () => onHover && onHover(null),
+        onMouseMove: (e) => {
+          if (!hasData) return
+          const rect = e.currentTarget.getBoundingClientRect()
+          const px = ((e.clientX - rect.left) / rect.width) * W
+          const idx = Math.round(((px - padL) / innerW) * (n - 1))
+          if (onHover) onHover(Math.max(0, Math.min(n - 1, idx)))
+        },
+      }, children),
+      )
+    }
+
+    function TrendLegend({ data, selected, hoverIndex, onToggle, metrics }) {
+      const hoverTs = (hoverIndex !== null && hoverIndex !== undefined && data?.timestamps)
+        ? data.timestamps[hoverIndex] : null
+      return h('div', {
+        style: { display: 'flex', flexWrap: 'wrap', gap: '6px 14px', alignItems: 'center', fontSize: '12px' },
+      },
+      (metrics || []).map((m) => {
+        const on = selected.includes(m)
+        const meta = data?.meta?.[m]
+        const v = (on && hoverIndex !== null && hoverIndex !== undefined)
+          ? data?.series?.[m]?.avg?.[hoverIndex] : null
+        return h('button', {
+          key: m,
+          onClick: () => onToggle && onToggle(m),
+          title: on ? '点击隐藏' : '点击显示',
+          style: {
+            display: 'flex', alignItems: 'center', gap: '6px',
+            padding: '3px 8px', borderRadius: '6px', cursor: 'pointer',
+            border: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,.25))',
+            background: on ? 'var(--dsw-alias-bg-selected, rgba(128,128,128,.12))' : 'transparent',
+            color: 'inherit', fontFamily: 'inherit', fontSize: '12px',
+            opacity: on ? 1 : 0.45,
+          },
+        },
+        h('span', {
+          style: { width: '8px', height: '8px', borderRadius: '50%',
+            background: CHART_COLORS[m] || '#888', flexShrink: 0 },
+        }),
+        meta?.label || m,
+        (v !== null && v !== undefined) ? h('strong', {}, chartNum(v, meta?.unit || '')) : null,
+        )
+      }),
+      hoverTs ? h('span', {
+        style: { marginLeft: 'auto', opacity: 0.5, fontSize: '11px' },
+      }, new Date(hoverTs).toLocaleString('zh-CN', {
+        month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+      })) : null,
+      )
+    }
+
+    /** 趋势区块：范围切换 + 指标图例 + 图表。 */
+    function TrendSection({ t, thresholds }) {
+      const [range, setRange] = React.useState('24h')
+      const [selected, setSelected] = React.useState(DEFAULT_CHART_METRICS)
+      const [data, setData] = React.useState(null)
+      const [error, setError] = React.useState('')
+      const [hover, setHover] = React.useState(null)
+      const [loading, setLoading] = React.useState(false)
+
+      const load = React.useCallback(async (rng) => {
+        setLoading(true)
+        try {
+          const res = await fetch(API + '/trend?range=' + encodeURIComponent(rng), {
+            credentials: 'same-origin',
+          })
+          if (!res.ok) throw new Error('HTTP ' + res.status)
+          const d = await res.json()
+          setData(d)
+          setError('')
+        } catch (e) {
+          setError(String(e?.message ?? e))
+        } finally {
+          setLoading(false)
+        }
+      }, [])
+
+      React.useEffect(() => { load(range) }, [range, load])
+
+      // 数据里出现新的 GPU 指标时，默认把它们加进来
+      React.useEffect(() => {
+        if (!data?.meta) return
+        const avail = Object.keys(data.meta)
+        setSelected((cur) => {
+          const keep = cur.filter((m) => avail.includes(m))
+          if (keep.length > 0) return keep
+          // 首次加载：核心指标里这台机器真有的全部选中
+          return DEFAULT_CHART_METRICS.filter((m) => avail.includes(m))
+        })
+      }, [data?.meta])
+
+      const toggle = (m) => {
+        setSelected((cur) => (cur.includes(m) ? cur.filter((x) => x !== m) : [...cur, m]))
+      }
+
+      const allMetrics = sortMetrics(data?.meta ? Object.keys(data.meta) : DEFAULT_CHART_METRICS)
+
+      return h('div', { style: S.panel },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
+          h('div', { style: S.sectionTitle }, t('trend')),
+          h('div', { style: { display: 'flex', gap: '4px', marginLeft: 'auto' } },
+            Object.keys(RANGE_LABELS).map((k) => h('button', {
+              key: k,
+              onClick: () => { setRange(k); setHover(null) },
+              style: {
+                ...S.btn,
+                padding: '3px 9px',
+                background: range === k
+                  ? 'var(--dsw-alias-bg-selected, rgba(128,128,128,.16))'
+                  : 'transparent',
+                opacity: range === k ? 1 : 0.6,
+              },
+            }, RANGE_LABELS[k]))),
+        ),
+        error ? h('div', { style: S.notice }, t('trendError', { msg: error })) : null,
+        h(TrendLegend, {
+          data, selected, hoverIndex: hover, onToggle: toggle, metrics: allMetrics,
+        }),
+        h(TrendChart, {
+          data, range, selected, hoverIndex: hover, onHover: setHover, height: 220,
+        }),
+        h('div', { style: S.small },
+          loading ? t('loading')
+            : data
+              ? t('trendMeta', {
+                n: data.sample_count,
+                buckets: data.points,
+                bucket: Math.max(1, Math.round((data.bucket_ms || 0) / 60000)),
+              })
+              : ''),
+      )
+    }
+
+    /**
+     * 侧边栏面板图标。
+     *
+     * 必须与 DSH 原生面板（插件、自动化任务）对齐：
+     *   - 尺寸由 sidebar 传入（展开 16、收起 18），不能写死
+     *   - 必须是行的「直接图标子元素」，不能包 span，否则会变成行内基线而比文字高
+     *   - 用 currentColor 继承前景色，深浅主题自动适配
+     *   - 无障碍标签由 sidebar 自己提供，这里 aria-hidden
+     *
+     * 图形：一块显示器 + 三根高度递增的柱子（监控/趋势的通用隐喻），
+     * 描边 1.6 在 16px 下仍然清晰，不会糊成一团。
+     */
+    function ServerIcon({ size = 16 }) {
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 16 16',
+        fill: 'none', 'aria-hidden': 'true', focusable: 'false',
+        style: { display: 'block', flexShrink: 0 },
+      },
+      h('rect', {
+        x: 1.4, y: 2.6, width: 13.2, height: 8.6, rx: 1.6,
+        stroke: 'currentColor', strokeWidth: 1.4,
+      }),
+      h('rect', { x: 4.1, y: 6.1, width: 1.7, height: 3.6, rx: 0.5, fill: 'currentColor', opacity: 0.95 }),
+      h('rect', { x: 7.15, y: 4.6, width: 1.7, height: 5.1, rx: 0.5, fill: 'currentColor', opacity: 0.7 }),
+      h('rect', { x: 10.2, y: 5.5, width: 1.7, height: 4.2, rx: 0.5, fill: 'currentColor', opacity: 0.5 }),
+      h('path', {
+        d: 'M6.2 13.6h3.6', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round',
+      }),
+      )
+    }
+
+    /**
+     * 侧边栏入口。
+     *
+     * sidebar.panellist 是「全局面板图标」槽位，宿主自己把内容渲染成导航行里的
+     * 图标位（按钮、无障碍标签、选中态背景都由宿主负责）。
+     * 所以这里必须直接返回 svg，不能包 span/div——
+     * 包一层会让它变成行内盒的基线，图标比文字高出几像素，与原生面板对不齐。
+     * 参考 DSH 自带的 TaskManagerIcon 与 PluginsPanelIcon。
+     */
+    function NavButton({ size }) {
+      return h(ServerIcon, { size: size || 16 })
+    }
+
+    return {
+      inject: ['slots', 'locale'],
+      apply(ctx) {
+        ctx.effect(() => ctx.locale.register('server-monitor', { zh, en }), 'dsh-multi-server-monitor: locale')
+        const t = ctx.locale.bind('server-monitor')
+
+        ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+          name: 'sidebar.panellist',
+          id: 'dsh-multi-server-monitor',
+          order: 60,
+          label: () => t('nav'),
+        }, NavButton))
+
+        ctx.slots.inject('main', () => ctx.slots.register({
+          name: 'main',
+          key: 'dsh-multi-server-monitor',
+          inject: () => ({ t }),
+        }, Panel))
+      },
+    }
+  },
+})

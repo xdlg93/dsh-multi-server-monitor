@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Server monitor",
+    "description": "Monitors the CPU, memory, GPU, disk and network of the server DSH runs on. When a threshold is breached it names the service or container responsible and pushes an alert through DSH-IM. Works right after installation."
+  }
+}

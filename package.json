@@ -1,0 +1,67 @@
+{
+  "name": "dsh-multi-server-monitor",
+  "version": "0.1.0",
+  "description": "Monitors the Linux servers your DSH can reach, local and over SSH: CPU, memory, GPU, disk and network, with threshold alerts that name the service or container responsible",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "src",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "pack:release": "node scripts/pack-release.mjs",
+    "publish:index": "node scripts/publish-market-index.mjs",
+    "verify:index": "node scripts/verify-index-digests.mjs",
+    "check": "node --test test/*.test.js && node scripts/verify-index-digests.mjs"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "monitoring",
+    "server",
+    "cpu",
+    "gpu",
+    "alert",
+    "ssh",
+    "multi-host"
+  ],
+  "license": "MIT",
+  "author": "xdlg93",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xdlg93/dsh-multi-server-monitor.git"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": ">=3.18.4 <4"
+  },
+  "engines": {
+    "dsh": "^0.2.3-alpha.2",
+    "node": ">=22"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

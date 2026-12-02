@@ -1,0 +1,87 @@
+name: Release
+
+# 本地 DSH 没有 GitHub token，所以 Release 由 Actions 发布：工作流自带的
+# GITHUB_TOKEN 有 contents:write 权限，runner 自带 gh 命令。
+#
+# 三种触发方式：
+#   - 推送 v* tag            → 发布该 tag 的 Release
+#   - 改动 docs/releases/**  → 用 notes 文件刷新它列出的所有 Release
+#   - workflow_dispatch      → 发布指定 tag，留空则刷新全部
+on:
+  push:
+    tags:
+      - 'v*'
+    # 仓库默认分支是 master；早期写成 main，导致「改 notes 刷新 Release」
+    # 这条触发路径从未生效。两个都留着，避免以后改分支名时又踩一次。
+    branches:
+      - master
+      - main
+    paths:
+      - 'docs/releases/**'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要发布的 tag，例如 v0.0.1（留空则刷新 docs/releases 下的全部）
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_INPUT: ${{ inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "${TAG_INPUT}" ]; then
+            targets="${TAG_INPUT}"
+          elif [ "${REF_TYPE}" = "tag" ]; then
+            targets="${REF_NAME}"
+          else
+            # 改 notes 会刷新它列出的每一个 Release
+            targets="$(ls docs/releases/*.md 2>/dev/null | sed 's#docs/releases/##; s#\.md$##' | tr '\n' ' ' || true)"
+          fi
+          echo "targets: ${targets:-<none>}"
+
+          for TAG in ${targets}; do
+            if ! git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+              echo "skip ${TAG}: no such tag"
+              continue
+            fi
+            # docs/releases/<tag>.md 是人工整理的正文；没有就让 GitHub 按 commit 生成
+            if [ -f "docs/releases/${TAG}.md" ]; then
+              NOTES="--notes-file docs/releases/${TAG}.md"
+            else
+              NOTES="--generate-notes"
+            fi
+            if gh release view "${TAG}" >/dev/null 2>&1; then
+              gh release edit "${TAG}" --title "${TAG}" ${NOTES}
+              echo "updated ${TAG}"
+            else
+              gh release create "${TAG}" --title "${TAG}" ${NOTES}
+              echo "created ${TAG}"
+            fi
+
+            # 把该 tag 自己的 tarball 挂上去；一个 Release 只保留一个安装包
+            CANONICAL="dsh-multi-server-monitor-${TAG#v}.tgz"
+            if [ -f "docs/pkg/${CANONICAL}" ]; then
+              gh release upload "${TAG}" "docs/pkg/${CANONICAL}" --clobber
+            fi
+            while IFS= read -r asset; do
+              [ -z "${asset}" ] && continue
+              [ "${asset}" = "${CANONICAL}" ] && continue
+              gh release delete-asset "${TAG}" "${asset}" --yes
+            done < <(gh release view "${TAG}" --json assets --jq '.assets[].name')
+          done

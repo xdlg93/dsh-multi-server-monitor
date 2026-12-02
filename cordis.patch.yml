@@ -1,0 +1,29 @@
+# dsh-multi-server-monitor：装好即自动监控所在服务器。
+# 默认配置全部留空，插件首次运行会在 $DSH_HOME/dsh-multi-server-monitor/ 下
+# 自动建目录、写默认阈值，用户只需在侧边栏「服务器」里挑一个推送目标。
+- insert:
+    - id: server-monitor
+      name: dsh-multi-server-monitor
+      config:
+        intervalSeconds: 60
+        sampleWindowSeconds: 1
+        enableGpu: true
+        enableDocker: true
+        enablePss: true
+        alert:
+          enabled: true
+          botId: ''
+          targetId: ''
+          format: plain
+          forSamples: 5
+          hysteresisPct: 5
+          dailyLimit: 0
+          cooldownMinutes: 120
+          notifyRecovery: false
+        storage:
+          metricsRetentionDays: 14
+          incidentsRetentionDays: 90
+          logMaxBytes: 10485760
+          logKeep: 5
+        # 基线期长度（小时）。默认 24；本地验证 UI 时可临时调小。
+        baselineMinHours: 24
