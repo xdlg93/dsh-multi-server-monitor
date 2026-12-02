@@ -1,0 +1,122 @@
+/**
+ * 主机清单：本地 + 若干台 SSH 远程。
+ *
+ * 存在 $DSH_HOME/dsh-multi-server-monitor/hosts.json。
+ * 只保存非敏感信息：不存密码、不存私钥内容，只存私钥路径。
+ * 密码认证请用户先配好免密登录（ssh-copy-id）。
+ */
+
+import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+
+export const HOSTS_VERSION = 1
+
+/** 主机名只允许字母数字和 - _ .，因为它会出现在目录名里。 */
+export const HOST_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
+
+export function hostsPath(dataDir) {
+  return join(dataDir, 'hosts.json')
+}
+
+/** 每台主机的数据目录：metrics、incidents、state.json 都按主机隔离。 */
+export function hostDataDir(dataDir, name) {
+  return join(dataDir, 'hosts', name)
+}
+
+/**
+ * 读主机清单。没有文件时返回只有本机的默认清单。
+ * 本机固定存在且不能被删除，它是这台 DSH 所在的机器。
+ */
+export async function loadHosts(dataDir, localName = 'local') {
+  const p = hostsPath(dataDir)
+  let raw = null
+  try {
+    raw = JSON.parse(await readFile(p, 'utf8'))
+  } catch {
+    raw = null
+  }
+  const list = Array.isArray(raw?.hosts) ? raw.hosts : []
+  const out = []
+  for (const h of list) {
+    if (!h || !HOST_NAME_RE.test(String(h.name || ''))) continue
+    if (h.kind === 'local') {
+      out.push({ name: h.name, kind: 'local', enabled: h.enabled !== false, intervalSeconds: h.intervalSeconds ?? null })
+      continue
+    }
+    if (h.kind !== 'ssh' || !h.ssh?.host) continue
+    out.push({
+      name: h.name,
+      kind: 'ssh',
+      enabled: h.enabled !== false,
+      intervalSeconds: h.intervalSeconds ?? null,
+      ssh: {
+        host: String(h.ssh.host),
+        port: Number(h.ssh.port) || 22,
+        user: h.ssh.user ? String(h.ssh.user) : '',
+        keyPath: h.ssh.keyPath ? String(h.ssh.keyPath) : '',
+      },
+    })
+  }
+  if (!out.some((h) => h.kind === 'local')) {
+    out.unshift({ name: localName, kind: 'local', enabled: true, intervalSeconds: null })
+  }
+  return { version: HOSTS_VERSION, hosts: out }
+}
+
+export async function saveHosts(dataDir, hosts) {
+  await mkdir(dataDir, { recursive: true })
+  const payload = { version: HOSTS_VERSION, hosts }
+  await writeFile(hostsPath(dataDir), JSON.stringify(payload, null, 2), 'utf8')
+  return payload
+}
+
+/**
+ * 校验一条待添加的主机。返回 { ok, error, host }。
+ *
+ * 边界校验集中在这里：主机名会变成目录名，地址会拼进 ssh 命令，
+ * 任何一处不校验都会变成路径穿越或参数注入。
+ */
+export function validateHost(input, existingNames) {
+  const name = String(input?.name || '').trim()
+  if (!HOST_NAME_RE.test(name)) {
+    return { ok: false, error: '主机名只能用字母、数字和 - _ .，长度 1-32' }
+  }
+  if (existingNames.includes(name)) {
+    return { ok: false, error: `主机名 ${name} 已存在` }
+  }
+  const host = String(input?.ssh?.host || '').trim()
+  if (!host || !/^[A-Za-z0-9._:-]+$/.test(host)) {
+    return { ok: false, error: '地址格式不对，只接受域名或 IP' }
+  }
+  const port = input?.ssh?.port === undefined || input?.ssh?.port === ''
+    ? 22
+    : Number(input.ssh.port)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    return { ok: false, error: '端口必须在 1-65535 之间' }
+  }
+  const user = String(input?.ssh?.user || '').trim()
+  if (user && !/^[A-Za-z0-9._-]+$/.test(user)) {
+    return { ok: false, error: '用户名含非法字符' }
+  }
+  const keyPath = String(input?.ssh?.keyPath || '').trim()
+  if (keyPath && /[\n\r\0]/.test(keyPath)) {
+    return { ok: false, error: '私钥路径含非法字符' }
+  }
+  const interval = input?.intervalSeconds === undefined || input?.intervalSeconds === null
+    || input?.intervalSeconds === ''
+    ? null
+    : Number(input.intervalSeconds)
+  if (interval !== null && (!Number.isFinite(interval) || interval < 30 || interval > 3600)) {
+    return { ok: false, error: '采集间隔必须在 30-3600 秒之间' }
+  }
+  return {
+    ok: true,
+    host: {
+      name,
+      kind: 'ssh',
+      enabled: true,
+      intervalSeconds: interval,
+      ssh: { host, port, user, keyPath },
+    },
+  }
+}

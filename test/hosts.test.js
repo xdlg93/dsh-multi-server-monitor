@@ -1,0 +1,70 @@
+/**
+ * 主机清单的校验与目录隔离。
+ *
+ * 主机名会变成目录名，地址会拼进 ssh 命令行，
+ * 所以边界校验必须在这里挡住路径穿越和参数注入。
+ */
+
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { validateHost, hostDataDir, loadHosts, HOST_NAME_RE } from '../src/hosts.js'
+
+const base = { name: 'web01', ssh: { host: '10.0.0.5', port: 22, user: 'root', keyPath: '~/.ssh/id_ed25519' } }
+
+test('合法主机通过校验并补齐默认值', () => {
+  const r = validateHost(base, [])
+  assert.equal(r.ok, true)
+  assert.equal(r.host.kind, 'ssh')
+  assert.equal(r.host.enabled, true)
+  assert.equal(r.host.ssh.port, 22)
+  assert.equal(r.host.intervalSeconds, null)
+})
+
+test('主机名拒绝路径穿越与空值', () => {
+  for (const name of ['', '../etc', 'a/b', '.hidden', 'a b', 'x'.repeat(40)]) {
+    assert.equal(validateHost({ ...base, name }, []).ok, false, `应拒绝 ${JSON.stringify(name)}`)
+  }
+})
+
+test('主机名拒绝重复', () => {
+  const r = validateHost(base, ['web01'])
+  assert.equal(r.ok, false)
+  assert.match(r.error, /已存在/)
+})
+
+test('地址只接受域名与 IP 字符', () => {
+  assert.equal(validateHost({ ...base, ssh: { host: 'example.com' } }, []).ok, true)
+  assert.equal(validateHost({ ...base, ssh: { host: '10.0.0.5:22' } }, []).ok, true)
+  assert.equal(validateHost({ ...base, ssh: { host: 'a b; rm -rf /' } }, []).ok, false)
+  assert.equal(validateHost({ ...base, ssh: { host: '$(whoami)' } }, []).ok, false)
+  assert.equal(validateHost({ ...base, ssh: { host: '' } }, []).ok, false)
+})
+
+test('端口与间隔范围被限制', () => {
+  assert.equal(validateHost({ ...base, ssh: { ...base.ssh, port: 0 } }, []).ok, false)
+  assert.equal(validateHost({ ...base, ssh: { ...base.ssh, port: 70000 } }, []).ok, false)
+  assert.equal(validateHost({ ...base, intervalSeconds: 10 }, []).ok, false)
+  assert.equal(validateHost({ ...base, intervalSeconds: 120 }, []).ok, true)
+})
+
+test('私钥路径拒绝换行注入', () => {
+  const r = validateHost({ ...base, ssh: { ...base.ssh, keyPath: '/tmp/k\nrm -rf /' } }, [])
+  assert.equal(r.ok, false)
+})
+
+test('每台主机数据目录彼此隔离', () => {
+  const root = '/data'
+  assert.notEqual(hostDataDir(root, 'web01'), hostDataDir(root, 'db01'))
+  assert.ok(hostDataDir(root, 'web01').startsWith('/data/hosts/'))
+})
+
+test('loadHosts 在无文件时给出只有本机的默认清单', async () => {
+  const list = await loadHosts('/nonexistent-path-for-test', 'myhost')
+  assert.equal(list.hosts.length, 1)
+  assert.equal(list.hosts[0].kind, 'local')
+  assert.equal(list.hosts[0].name, 'myhost')
+})
+
+test('HOST_NAME_RE 接受常见命名', () => {
+  for (const n of ['web01', 'db-1', 'a.b', 'Host_2']) assert.ok(HOST_NAME_RE.test(n), n)
+})

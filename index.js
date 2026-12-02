@@ -10,7 +10,7 @@
  * 写默认配置。用户只需在设置里挑一个推送目标。
  */
 
-import { readFile, writeFile, mkdir, readdir, stat } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, readdir, stat, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir, hostname } from 'node:os'
 import z from '@deepseek-ai/schemastery'
@@ -18,6 +18,8 @@ import z from '@deepseek-ai/schemastery'
 import { Sampler } from './src/sampler.js'
 import { LocalHost, probeLocalCapabilities } from './src/host.js'
 import { localDay } from './src/day.js'
+import { loadHosts, saveHosts, validateHost, hostDataDir } from './src/hosts.js'
+import { SshHost, testSsh } from './src/ssh-host.js'
 import { buildTrend } from './src/trend.js'
 import { computeBaseline, RULES as BASELINE_RULES } from './src/baseline.js'
 import * as A from './src/alert.js'
@@ -30,6 +32,11 @@ export const inject = ['webServer', 'tools', 'timer']
 export const Config = z.object({
   dataDir: z.string().default(''),
   intervalSeconds: z.number().default(60),
+  // 远程主机默认 120 秒：远端脚本要 fork 一次遍历全部进程，
+  // 在 4 核机器上约占 0.4% 的持续 CPU，间隔翻倍能把这份开销减半。
+  remoteIntervalSeconds: z.number().default(120),
+  // 同时采集的主机数上限。SSH 连接太多会触发目标机的 MaxStartups。
+  maxConcurrentHosts: z.number().default(3),
   sampleWindowSeconds: z.number().default(1),
   host: z.string().default(''),
   enableGpu: z.boolean().default(true),
@@ -111,11 +118,31 @@ export async function apply(ctx, config) {
   const dataDir = live(config, 'dataDir', '') || join(dshHome, 'dsh-multi-server-monitor')
   const hostName = live(config, 'host', '') || hostname()
   const intervalSec = Math.max(10, Number(live(config, 'intervalSeconds', 60)))
+  const remoteIntervalSec = Math.max(30, Number(live(config, 'remoteIntervalSeconds', 120)))
+  const maxConcurrentHosts = Math.max(1, Number(live(config, 'maxConcurrentHosts', 3)))
   const baselineMinHours = Math.max(1, Number(live(config, 'baselineMinHours', 24)))
   const windowSec = Math.max(0.2, Number(live(config, 'sampleWindowSeconds', 1)))
+  const remoteTimeoutMs = Math.max(5000, Number(live(config, 'remoteTimeoutSeconds', 15)) * 1000)
 
-  await mkdir(join(dataDir, 'metrics'), { recursive: true })
-  await mkdir(join(dataDir, 'incidents'), { recursive: true })
+  await mkdir(dataDir, { recursive: true })
+
+  // ------------------------------------------------------------------
+  // 主机清单
+  //
+  // 本机始终存在，名字取自 host 配置或系统主机名；远程主机从 hosts.json 读。
+  // 每台主机有独立的 metrics / incidents / state.json，
+  // 告警状态机和每日推送额度都按主机隔离，一台主机不能吃掉另一台的额度。
+  // ------------------------------------------------------------------
+  let hostList = await loadHosts(dataDir, hostName)
+  const localEntry = hostList.hosts.find((h) => h.kind === 'local')
+  localEntry.name = localEntry.name === 'local' ? (hostName || 'local') : localEntry.name
+
+  // 本地数据目录从「根目录」迁到「hosts/<名字>/」。
+  // 旧版本的 metrics/incidents/state.json 直接在根目录下，迁移一次后原样可用。
+  const localDataDir = hostDataDir(dataDir, localEntry.name)
+  await migrateLocalData(dataDir, localDataDir)
+  await mkdir(join(localDataDir, 'metrics'), { recursive: true })
+  await mkdir(join(localDataDir, 'incidents'), { recursive: true })
 
   // ------------------------------------------------------------------
   // 能力探测（阈值初始化需要核数与内存总量）
@@ -123,13 +150,14 @@ export async function apply(ctx, config) {
   const localHost = new LocalHost(null)
   const cap = await probeLocalCapabilities()
   localHost.caps = cap
+  localHost.name = localEntry.name
   if (!live(config, 'enableGpu', true)) cap.nvidia = false
   if (!live(config, 'enableDocker', true)) cap.docker = false
 
   // 阈值文件：用户可以在看板里改，也可以直接编辑。
   // 首次安装时按机器规格生成初始值，而不是用一套硬编码的通用值——
   // 384 核机器和 4 核 VPS 用同一个 CPU 阈值必然有一边不准。
-  const thresholdsPath = join(dataDir, 'thresholds.json')
+  const thresholdsPath = join(dataDir, 'thresholds.json')  // 全局默认阈值
   const adaptive = adaptiveThresholds({
     ncpu: cap.ncpu,
     memTotalBytes: cap.mem_total_bytes,
@@ -184,14 +212,14 @@ export async function apply(ctx, config) {
 
   /** 读基线状态；没有就按「首次采集时间」初始化。 */
   async function loadBaseline() {
-    const st = await A.loadState(dataDir)
+    const st = await A.loadState(localDataDir)
     if (st.baseline && typeof st.baseline === 'object') {
       return { ...BASELINE_DEFAULT, ...st.baseline }
     }
     // 首次运行：起点取最早一条采集记录，没有就用现在
     let startAt = Date.now()
     try {
-      const dir = join(dataDir, 'metrics')
+      const dir = join(localDataDir, 'metrics')
       const files = (await readdir(dir)).filter((f) => f.startsWith('metrics-') && f.endsWith('.jsonl')).sort()
       if (files.length > 0) {
         const raw = await readFile(join(dir, files[0]), 'utf8')
@@ -209,14 +237,14 @@ export async function apply(ctx, config) {
 
   /** 修改并持久化基线状态。 */
   async function updateBaseline(mutate) {
-    const st = await A.loadState(dataDir)
+    const st = await A.loadState(localDataDir)
     const bs = { ...BASELINE_DEFAULT, ...(st.baseline || {}) }
     if (!bs.startAt) {
       bs.startAt = (await loadBaseline()).startAt
     }
     mutate(bs)
     st.baseline = bs
-    await A.saveState(dataDir, st)
+    await A.saveState(localDataDir, st)
     return bs
   }
 
@@ -245,7 +273,7 @@ export async function apply(ctx, config) {
       return { ...fresh, result: fresh.result }
     }
     const result = await computeBaseline({
-      dataDir,
+      dataDir: localDataDir,
       startAt: bs.startAt,
       currentThresholds: thresholds,
       minHours: baselineMinHours,
@@ -277,7 +305,7 @@ export async function apply(ctx, config) {
     if (!opts.force && bs.lastComputedAt && now - bs.lastComputedAt < throttleMs && bs.result) return
 
     const result = await computeBaseline({
-      dataDir,
+      dataDir: localDataDir,
       startAt: bs.startAt,
       currentThresholds: thresholds,
       minHours: baselineMinHours,
@@ -315,10 +343,91 @@ export async function apply(ctx, config) {
   // ------------------------------------------------------------------
   // 采集循环
   // ------------------------------------------------------------------
-  const sampler = new Sampler(localHost, cap)
-  let running = false
-  let lastRecord = null
-  let lastError = null
+  /**
+   * 每台主机的运行时状态。
+   *
+   * 告警状态机、TCP 滑动窗口、每日额度都放在各自的 dataDir 里，
+   * 这里只保留内存中的最新记录与失败计数，供看板和失联提示使用。
+   */
+  function makeRuntime(entry) {
+    const isLocal = entry.kind === 'local'
+    const host = isLocal ? localHost : new SshHost(entry.name, entry.ssh, { timeoutMs: remoteTimeoutMs })
+    const hostCaps = isLocal ? cap : null
+    return {
+      entry,
+      host,
+      caps: hostCaps,
+      dataDir: isLocal ? localDataDir : hostDataDir(dataDir, entry.name),
+      intervalSec: isLocal ? intervalSec : Math.max(30, Number(entry.intervalSeconds) || remoteIntervalSec),
+      sampler: hostCaps ? new Sampler(host, hostCaps) : null,
+      running: false,
+      lastRunAt: 0,
+      lastRecord: null,
+      lastError: null,
+      failures: 0,
+    }
+  }
+
+  /** 主机名 → 运行时。远程主机按需创建，删掉后从表里移除。 */
+  const runtimes = new Map()
+  function syncRuntimes() {
+    const keep = new Set(hostList.hosts.map((h) => h.name))
+    for (const name of [...runtimes.keys()]) {
+      if (!keep.has(name)) runtimes.delete(name)
+    }
+    for (const entry of hostList.hosts) {
+      const existing = runtimes.get(entry.name)
+      if (existing && existing.host.kind === entry.kind) {
+        // 同一台主机改了 SSH 参数：换掉底层连接对象，保留采集状态
+        if (entry.kind === 'ssh') {
+          existing.host.ssh = entry.ssh
+          existing.host.timeoutMs = remoteTimeoutMs
+        }
+        existing.entry = entry
+        continue
+      }
+      runtimes.set(entry.name, makeRuntime(entry))
+    }
+  }
+  syncRuntimes()
+
+  function runtimeOf(name) {
+    return runtimes.get(name) || runtimes.get(localEntry.name) || null
+  }
+
+  /**
+   * 主机列表摘要：看板顶部和「主机总览」卡片用它。
+   * 失联判定放在这里，而不是另做一套失联告警：
+   * 连续 3 次失败就把状态标成 down，看板上一眼能看到，不额外推送打扰。
+   */
+  function hostSummaryList() {
+    return hostList.hosts.map((entry) => {
+      const rt = runtimes.get(entry.name)
+      const rec = rt?.lastRecord || null
+      const failures = rt?.failures || 0
+      const status = !entry.enabled ? 'disabled'
+        : failures >= 3 ? 'down'
+          : rec ? 'ok' : 'pending'
+      return {
+        name: entry.name,
+        kind: entry.kind,
+        enabled: entry.enabled,
+        status,
+        failures,
+        error: rt?.lastError || null,
+        interval_seconds: rt?.intervalSec || intervalSec,
+        last_ok_at: rec?.ts_ms || null,
+        metrics: rec ? {
+          cpu_util: rec.cpu?.util ?? null,
+          mem_used_pct: rec.mem?.used_pct ?? null,
+          load1: rec.load?.load1 ?? null,
+          gpu_count: (rec.gpu || []).length,
+          disk_used_pct: maxDiskPct(rec.disks),
+          ncpu: rec.ncpu,
+        } : null,
+      }
+    })
+  }
 
   /**
    * 取 DSH-IM 服务。
@@ -335,12 +444,12 @@ export async function apply(ctx, config) {
     }
   }
 
-  async function writeMetrics(rec) {
+  async function writeMetrics(rt, rec) {
     // 文件名用本地日期，读取端（baseline / trend）也统一用 localDay，见 src/day.js
     const day = localDay(new Date())
     const { appendFile } = await import('node:fs/promises')
     await appendFile(
-      join(dataDir, 'metrics', `metrics-${day}.jsonl`),
+      join(rt.dataDir, 'metrics', `metrics-${day}.jsonl`),
       `${JSON.stringify(rec)}\n`,
       'utf8',
     )
@@ -372,29 +481,45 @@ export async function apply(ctx, config) {
     }
   }
 
-  async function tick() {
-    if (running) return
-    running = true
+  async function tick(rt) {
+    if (rt.running) return
+    rt.running = true
     try {
-      await sampler.snapshot()
+      // 远程主机每轮先取一次完整快照，采样期间的所有读取都走这份快照
+      if (rt.host.kind === 'ssh') {
+        const snap = await rt.host.fetch()
+        if (!snap) {
+          rt.failures += 1
+          rt.lastError = rt.host.lastError || 'SSH 采集失败'
+          await A.appendLog(rt.dataDir, `${new Date().toISOString()}  HOST-FAIL  ${rt.lastError}`)
+          return
+        }
+        if (!rt.sampler) {
+          rt.caps = rt.host.caps
+          rt.sampler = new Sampler(rt.host, rt.caps)
+        }
+      }
+      await rt.sampler.snapshot()
       await new Promise((r) => setTimeout(r, windowSec * 1000))
-      const rec = await sampler.sample({
-        host: hostName,
+      const rec = await rt.sampler.sample({
+        host: rt.entry.name,
         // PSS 需要 root 才读得到 smaps_rollup；非 root 时只能退化成 RSS，
         // 看板会按记录里的 source 字段如实标注口径。
-        pss: cap.can_pss && live(config, 'enablePss', false),
+        pss: Boolean(rt.caps?.can_pss) && live(config, 'enablePss', false),
       })
-      lastRecord = rec
-      lastError = null
+      rt.lastRecord = rec
+      rt.lastError = null
+      rt.failures = 0
+      rt.lastRunAt = Date.now()
 
-      const state = await A.loadState(dataDir)
+      const state = await A.loadState(rt.dataDir)
 
       // TCP 重传率走滑动窗口，写进记录供判定与趋势图使用。
       // 必须在 writeMetrics 之前算好，否则落盘记录里这个字段永远是空的。
-      const rt = A.rollingRetrans(state, rec.net?.tcp)
-      if (rec.net?.tcp) rec.net.tcp.retrans_pct = rt
+      const retransPct = A.rollingRetrans(state, rec.net?.tcp)
+      if (rec.net?.tcp) rec.net.tcp.retrans_pct = retransPct
 
-      await writeMetrics(rec)
+      await writeMetrics(rt, rec)
 
       // 策略来自 settings.json（看板可改）优先，其次 cordis.patch.yml
       const policy = alertPolicy()
@@ -412,7 +537,7 @@ export async function apply(ctx, config) {
       const { firing, recovered } = A.evaluate(rec, cfg, state)
 
       for (const r of recovered) {
-        await A.appendLog(dataDir, `${new Date().toISOString()}  RECOVER  ${r.key} value=${r.value}`)
+        await A.appendLog(rt.dataDir, `${new Date().toISOString()}  RECOVER  ${r.key} value=${r.value}`)
       }
 
       if (firing.length && (cfg.alert.enabled ?? true)) {
@@ -426,7 +551,7 @@ export async function apply(ctx, config) {
         for (const a of firing) {
           attrs[a.key] = A.attribute(rec, a.key)
           try {
-            paths[a.key] = await A.writeIncident(dataDir, rec, a, attrs[a.key], context)
+            paths[a.key] = await A.writeIncident(rt.dataDir, rec, a, attrs[a.key], context)
           } catch {
             paths[a.key] = null
           }
@@ -445,7 +570,7 @@ export async function apply(ctx, config) {
           reason = `已达每日上限 ${limit} 次，仅记录不推送`
           pushResult = { status: 'skipped', reason }
         } else {
-          const text = A.renderMessage(firing, attrs, hostName)
+          const text = A.renderMessage(firing, attrs, rt.entry.name)
           pushResult = await pushMessage(text, rec)
           if (pushResult.status === 'sent' || pushResult.status === 'queued') {
             for (const a of firing) {
@@ -470,35 +595,68 @@ export async function apply(ctx, config) {
             + ` top=${at.units[0]?.name ?? '-'} share=${at.top_share_pct ?? '-'}%`)
           if (paths[a.key]) lines.push(`           现场: ${paths[a.key]}`)
         }
-        await A.appendLog(dataDir, lines.join('\n'))
+        await A.appendLog(rt.dataDir, lines.join('\n'))
       }
 
-      await A.saveState(dataDir, state)
+      await A.saveState(rt.dataDir, state)
 
-      // 基线缓存：每小时算一次，避免每次打开看板都重扫文件
-      try {
-        await refreshBaselineCache()
-      } catch (e) {
-        ctx.logger?.warn?.('dsh-multi-server-monitor: 基线计算失败 %s', String(e?.message || e))
+      // 基线缓存：每小时算一次，避免每次打开看板都重扫文件。
+      // 目前只给本机算基线：远程主机的阈值来自全局默认值，
+      // 逐台学习留到后续版本，避免在没验证过的数据上给出推荐。
+      if (rt.entry.kind === 'local') {
+        try {
+          await refreshBaselineCache()
+        } catch (e) {
+          ctx.logger?.warn?.('dsh-multi-server-monitor: 基线计算失败 %s', String(e?.message || e))
+        }
       }
 
       // 保留策略
       const storage = live(config, 'storage', {}) || {}
-      await A.purgeMetrics(dataDir, storage.metricsRetentionDays ?? 14)
-      await A.purgeIncidents(dataDir, storage.incidentsRetentionDays ?? 90)
-      await A.rotateLog(dataDir, storage.logMaxBytes ?? 10 * 1024 * 1024, storage.logKeep ?? 5)
+      await A.purgeMetrics(rt.dataDir, storage.metricsRetentionDays ?? 14)
+      await A.purgeIncidents(rt.dataDir, storage.incidentsRetentionDays ?? 90)
+      await A.rotateLog(rt.dataDir, storage.logMaxBytes ?? 10 * 1024 * 1024, storage.logKeep ?? 5)
     } catch (e) {
-      lastError = String(e?.message || e)
-      ctx.logger?.warn?.('dsh-multi-server-monitor: 采集失败 %s', lastError)
+      rt.failures += 1
+      rt.lastError = String(e?.message || e)
+      ctx.logger?.warn?.('dsh-multi-server-monitor: [%s] 采集失败 %s', rt.entry.name, rt.lastError)
     } finally {
-      running = false
+      rt.running = false
     }
   }
 
-  // 启动后先跑一次，之后按 interval 循环
+  /**
+   * 一轮调度：把到点的主机挑出来，最多并发 maxConcurrentHosts 台。
+   *
+   * 为什么不在定时器里直接 await：远程一台 1-3 秒，串行 5 台就吃掉大半个周期；
+   * 全并发又可能触发目标机的 MaxStartups。分批并发是这两者之间的折中。
+   */
+  async function schedulerTick(forceNames = null) {
+    const now = Date.now()
+    const due = []
+    for (const rt of runtimes.values()) {
+      if (!rt.entry.enabled && !forceNames) continue
+      if (forceNames && !forceNames.includes(rt.entry.name)) continue
+      if (rt.running) continue
+      // 用「上次开始时刻 + 间隔」判断到点，避免上一轮慢的时候把下一轮堆起来
+      if (!forceNames && rt.lastRunAt && now - rt.lastRunAt < rt.intervalSec * 1000 - 1000) continue
+      due.push(rt)
+    }
+    for (let i = 0; i < due.length; i += maxConcurrentHosts) {
+      const batch = due.slice(i, i + maxConcurrentHosts)
+      for (const rt of batch) rt.lastRunAt = now
+      await Promise.all(batch.map((rt) => tick(rt)))
+    }
+  }
+
+  // 主循环用最短的那个间隔打拍子，每拍只采到点的主机。
+  // 这样本机 60 秒、远程 120 秒可以并存，不需要为每台主机各开一个定时器。
+  const beatSec = Math.min(intervalSec, ...hostList.hosts.filter((h) => h.kind === 'ssh')
+    .map((h) => Math.max(30, Number(h.intervalSeconds) || remoteIntervalSec)), intervalSec)
+
   ctx.effect(() => {
-    const dispose = ctx.timer.interval(() => { tick() }, intervalSec * 1000)
-    setTimeout(() => { tick() }, 1500)
+    const dispose = ctx.timer.interval(() => { schedulerTick().catch(() => {}) }, beatSec * 1000)
+    setTimeout(() => { schedulerTick().catch(() => {}) }, 1500)
     return dispose
   }, 'dsh-multi-server-monitor: collect loop')
 
@@ -510,17 +668,22 @@ export async function apply(ctx, config) {
       path: `${ROUTE_PREFIX}/summary`,
       async handler(req, res) {
         if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
-        const state = await A.loadState(dataDir)
+        const url = new URL(req.url || '/', 'http://dsh.invalid')
+        const rt = runtimeOf(url.searchParams.get('host') || '')
+        if (!rt) return json(res, 404, { error: 'unknown-host' })
+        const state = await A.loadState(rt.dataDir)
         return json(res, 200, {
-          ok: Boolean(lastRecord),
-          record: lastRecord,
-          error: lastError,
-          capabilities: cap,
+          ok: Boolean(rt.lastRecord),
+          record: rt.lastRecord,
+          error: rt.lastError,
+          capabilities: rt.caps || rt.host.caps,
           thresholds,
           thresholds_initialized: thresholdsInitialized,
           adaptive_note: adaptiveNote,
-          host: hostName,
-          interval_seconds: intervalSec,
+          host: rt.entry.name,
+          host_kind: rt.entry.kind,
+          hosts: hostSummaryList(),
+          interval_seconds: rt.intervalSec,
           alert: {
             botId: settings.botId || (live(config, 'alert', {}) || {}).botId || '',
             targetId: settings.targetId || (live(config, 'alert', {}) || {}).targetId || '',
@@ -538,17 +701,21 @@ export async function apply(ctx, config) {
         if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
         if (req.method !== 'POST') return json(res, 405, { error: 'method-not-allowed' })
         try {
-          // 立即跑一次完整采集（快照 + 1 秒窗口 + 差分 + 告警判定），
-          // 而不是只把内存里的 lastRecord 再返回一遍。
-          const before = lastRecord?.ts_ms ?? 0
-          await tick()
-          // 手动刷新时不受节流限制，立即重算基线
-          await refreshBaselineCache({ force: true }).catch(() => {})
+          const url = new URL(req.url || '/', 'http://dsh.invalid')
+          const which = url.searchParams.get('host')
+          const targets = which ? [which] : [...runtimes.keys()]
+          const rt = runtimeOf(which || '')
+          const before = rt?.lastRecord?.ts_ms ?? 0
+          // 立即跑一次完整采集（快照 + 窗口 + 差分 + 告警判定），
+          // 而不是只把内存里的最新记录再返回一遍。
+          await schedulerTick(targets)
+          if (!which) await refreshBaselineCache({ force: true }).catch(() => {})
+          const after = runtimeOf(which || '')
           return json(res, 200, {
-            ok: Boolean(lastRecord),
-            refreshed: (lastRecord?.ts_ms ?? 0) > before,
-            record: lastRecord,
-            error: lastError,
+            ok: Boolean(after?.lastRecord),
+            refreshed: (after?.lastRecord?.ts_ms ?? 0) > before,
+            record: after?.lastRecord ?? null,
+            error: after?.lastError ?? null,
           })
         } catch (e) {
           return json(res, 500, { error: String(e?.message || e) })
@@ -559,7 +726,10 @@ export async function apply(ctx, config) {
       path: `${ROUTE_PREFIX}/incidents`,
       async handler(req, res) {
         if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
-        const items = await listIncidents(dataDir, 30)
+        const url = new URL(req.url || '/', 'http://dsh.invalid')
+        const rt = runtimeOf(url.searchParams.get('host') || '')
+        if (!rt) return json(res, 404, { error: 'unknown-host' })
+        const items = await listIncidents(rt.dataDir, 30)
         return json(res, 200, { count: items.length, incidents: items })
       },
     },
@@ -572,7 +742,9 @@ export async function apply(ctx, config) {
         const raw = url.searchParams.get('metrics')
         const metrics = raw ? raw.split(',').map((s) => s.trim()).filter(Boolean) : undefined
         try {
-          const trend = await buildTrend({ dataDir, range, metrics, thresholds })
+          const rt = runtimeOf(url.searchParams.get('host') || '')
+          if (!rt) return json(res, 404, { error: 'unknown-host' })
+          const trend = await buildTrend({ dataDir: rt.dataDir, range, metrics, thresholds })
           return json(res, 200, trend)
         } catch (e) {
           return json(res, 500, { error: String(e?.message || e) })
@@ -669,7 +841,7 @@ export async function apply(ctx, config) {
             bs.result = null
             bs.lastComputedAt = null
           })
-          await A.appendLog(dataDir, `${new Date().toISOString()}  BASELINE-APPLY  ${applied.length} 项`)
+          await A.appendLog(localDataDir, `${new Date().toISOString()}  BASELINE-APPLY  ${applied.length} 项`)
           return json(res, 200, { applied, thresholds, baseline: await baselineView() })
         } catch (e) {
           return json(res, 500, { error: String(e?.message || e) })
@@ -691,7 +863,7 @@ export async function apply(ctx, config) {
             bs.appliedKeys = null
             bs.lastComputedAt = null
           })
-          await A.appendLog(dataDir, `${new Date().toISOString()}  BASELINE-RESTART`)
+          await A.appendLog(localDataDir, `${new Date().toISOString()}  BASELINE-RESTART`)
           return json(res, 200, { baseline: await baselineView() })
         } catch (e) {
           return json(res, 500, { error: String(e?.message || e) })
@@ -705,11 +877,110 @@ export async function apply(ctx, config) {
         if (req.method !== 'POST') return json(res, 405, { error: 'method-not-allowed' })
         try {
           await updateBaseline((bs) => { bs.status = 'dismissed' })
-          await A.appendLog(dataDir, `${new Date().toISOString()}  BASELINE-DISMISS`)
+          await A.appendLog(localDataDir, `${new Date().toISOString()}  BASELINE-DISMISS`)
           return json(res, 200, { baseline: await baselineView() })
         } catch (e) {
           return json(res, 500, { error: String(e?.message || e) })
         }
+      },
+    },
+    {
+      // 主机列表：看板顶部切换器和「主机总览」卡片的数据源
+      path: `${ROUTE_PREFIX}/hosts`,
+      async handler(req, res) {
+        if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
+        return json(res, 200, { hosts: hostSummaryList(), local: localEntry.name })
+      },
+    },
+    {
+      // 添加主机：先测试连接，成功才落盘，避免存一条永远连不上的配置
+      path: `${ROUTE_PREFIX}/hosts/add`,
+      async handler(req, res) {
+        if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
+        if (req.method !== 'POST') return json(res, 405, { error: 'method-not-allowed' })
+        const payload = await readJson(req)
+        if (payload === INVALID) return json(res, 400, { error: 'invalid-json' })
+
+        const existing = hostList.hosts.map((h) => h.name)
+        const checked = validateHost(payload, existing)
+        if (!checked.ok) return json(res, 422, { error: checked.error })
+
+        const test = await testSsh(checked.host.name, checked.host.ssh, remoteTimeoutMs)
+        if (!test.ok) {
+          return json(res, 502, {
+            error: `连接失败：${test.detail}`,
+            hint: '确认目标机已开启 SSH，并已配置免密登录（ssh-copy-id），私钥路径正确',
+          })
+        }
+        hostList.hosts.push(checked.host)
+        await saveHosts(dataDir, hostList.hosts)
+        syncRuntimes()
+        await A.appendLog(localDataDir, `${new Date().toISOString()}  HOST-ADD  ${checked.host.name} ${checked.host.ssh.host}`)
+        // 立即采一次，让看板马上有数
+        await schedulerTick([checked.host.name]).catch(() => {})
+        return json(res, 200, { added: checked.host.name, detail: test.detail, hosts: hostSummaryList() })
+      },
+    },
+    {
+      // 测试连接：不落盘，只验证能否连上并读到 /proc
+      path: `${ROUTE_PREFIX}/hosts/test`,
+      async handler(req, res) {
+        if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
+        if (req.method !== 'POST') return json(res, 405, { error: 'method-not-allowed' })
+        const payload = await readJson(req)
+        if (payload === INVALID) return json(res, 400, { error: 'invalid-json' })
+        const ssh = {
+          host: String(payload?.ssh?.host || '').trim(),
+          port: Number(payload?.ssh?.port) || 22,
+          user: String(payload?.ssh?.user || '').trim(),
+          keyPath: String(payload?.ssh?.keyPath || '').trim(),
+        }
+        if (!ssh.host || !/^[A-Za-z0-9._:-]+$/.test(ssh.host)) {
+          return json(res, 422, { error: '地址格式不对' })
+        }
+        const test = await testSsh(String(payload?.name || 'test'), ssh, remoteTimeoutMs)
+        return json(res, test.ok ? 200 : 502, test)
+      },
+    },
+    {
+      // 删除主机：连同它的历史数据一起删，避免留下孤儿目录
+      path: `${ROUTE_PREFIX}/hosts/remove`,
+      async handler(req, res) {
+        if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
+        if (req.method !== 'POST') return json(res, 405, { error: 'method-not-allowed' })
+        const payload = await readJson(req)
+        if (payload === INVALID) return json(res, 400, { error: 'invalid-json' })
+        const name = String(payload?.name || '')
+        const entry = hostList.hosts.find((h) => h.name === name)
+        if (!entry) return json(res, 404, { error: '主机不存在' })
+        if (entry.kind === 'local') return json(res, 422, { error: '本机不能删除' })
+
+        hostList.hosts = hostList.hosts.filter((h) => h.name !== name)
+        await saveHosts(dataDir, hostList.hosts)
+        syncRuntimes()
+        // 目录名来自主机名，已通过 validateHost 的白名单校验，这里再确认一次前缀
+        const dir = hostDataDir(dataDir, name)
+        if (dir.startsWith(join(dataDir, 'hosts') + '/')) {
+          await rm(dir, { recursive: true, force: true }).catch(() => {})
+        }
+        await A.appendLog(localDataDir, `${new Date().toISOString()}  HOST-REMOVE  ${name}`)
+        return json(res, 200, { removed: name, hosts: hostSummaryList() })
+      },
+    },
+    {
+      // 启停某台主机（暂停采集但保留数据）
+      path: `${ROUTE_PREFIX}/hosts/toggle`,
+      async handler(req, res) {
+        if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
+        if (req.method !== 'POST') return json(res, 405, { error: 'method-not-allowed' })
+        const payload = await readJson(req)
+        if (payload === INVALID) return json(res, 400, { error: 'invalid-json' })
+        const entry = hostList.hosts.find((h) => h.name === String(payload?.name || ''))
+        if (!entry) return json(res, 404, { error: '主机不存在' })
+        entry.enabled = payload?.enabled === undefined ? !entry.enabled : Boolean(payload.enabled)
+        await saveHosts(dataDir, hostList.hosts)
+        syncRuntimes()
+        return json(res, 200, { hosts: hostSummaryList() })
       },
     },
     {
@@ -803,7 +1074,7 @@ export async function apply(ctx, config) {
           notifyRecovery: Boolean(raw.notifyRecovery),
         }
         await saveSettings({ policy })
-        await A.appendLog(dataDir, `${new Date().toISOString()}  POLICY-UPDATE  ${JSON.stringify(policy)}`)
+        await A.appendLog(localDataDir, `${new Date().toISOString()}  POLICY-UPDATE  ${JSON.stringify(policy)}`)
         return json(res, 200, { saved: { policy }, policy: alertPolicy() })
       },
     },
@@ -824,10 +1095,27 @@ export async function apply(ctx, config) {
     description: 'Read this server\'s current CPU, memory, GPU, disk and network usage, '
       + 'with the top services or containers behind each resource. '
       + 'Use when the user asks how the server is doing or why something feels slow.',
-    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    parameters: {
+      type: 'object',
+      properties: {
+        host: { type: 'string', description: 'Host name to read. Omit to get every monitored host.' },
+      },
+      additionalProperties: false,
+    },
     output: {
       schema: { type: 'object' },
       render(_args, v) {
+        if (v?.hosts) {
+          const lines = [`${v.hosts.length} host(s) monitored:`]
+          for (const h of v.hosts) {
+            const m = h.metrics
+            lines.push(m
+              ? `- ${h.name} (${h.kind}) ${h.status}: CPU ${m.cpu_util ?? '—'}%, `
+                + `memory ${m.mem_used_pct ?? '—'}%, disk ${m.disk_used_pct ?? '—'}%`
+              : `- ${h.name} (${h.kind}) ${h.status}${h.error ? `: ${h.error}` : ''}`)
+          }
+          return [{ type: 'text', text: lines.join('\n') }]
+        }
         if (!v?.ok) return [{ type: 'text', text: `No sample yet${v?.error ? `: ${v.error}` : '.'}` }]
         const r = v.record
         const lines = [
@@ -857,12 +1145,21 @@ export async function apply(ctx, config) {
         return [{ type: 'text', text: lines.join('\n') }]
       },
     },
-    async execute() {
+    async execute(args) {
+      const wanted = String(args?.host || '').trim()
+      if (!wanted) {
+        // 不指定主机：给一份全部主机的概览，比只报本机更有用
+        return { hosts: hostSummaryList() }
+      }
+      const rt = runtimes.get(wanted)
+      if (!rt) {
+        return { ok: false, error: `没有名为 ${wanted} 的主机`, hosts: hostSummaryList() }
+      }
       return {
-        ok: Boolean(lastRecord),
-        error: lastError,
-        record: lastRecord,
-        capabilities: cap,
+        ok: Boolean(rt.lastRecord),
+        error: rt.lastError,
+        record: rt.lastRecord,
+        capabilities: rt.caps || rt.host.caps,
       }
     },
   })
@@ -876,6 +1173,7 @@ export async function apply(ctx, config) {
       type: 'object',
       properties: {
         limit: { type: 'number', description: 'Maximum incidents to return, 1 through 50. Defaults to 10.' },
+        host: { type: 'string', description: 'Host name. Omit for the local host.' },
       },
       additionalProperties: false,
     },
@@ -893,7 +1191,8 @@ export async function apply(ctx, config) {
     },
     async execute(args) {
       const limit = Math.min(50, Math.max(1, Number(args?.limit) || 10))
-      const items = await listIncidents(dataDir, limit)
+      const rt = runtimeOf(args?.host || '')
+      const items = await listIncidents(rt ? rt.dataDir : localDataDir, limit)
       return { count: items.length, incidents: items }
     },
   })
@@ -940,4 +1239,62 @@ async function listIncidents(dataDir, limit) {
   await walk(root, 0)
   out.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
   return out.slice(0, limit)
+}
+
+/**
+ * 把旧版本放在根目录的采集数据搬到 hosts/<名字>/ 下。
+ *
+ * 只搬一次：目标目录已有 metrics 或 state.json 就跳过。
+ * 用 rename 而不是复制，搬完之后根目录不再有第二份数据，
+ * 避免保留策略和读取逻辑两边都能看到同一批文件。
+ */
+async function migrateLocalData(dataDir, targetDir) {
+  const metricsDir = join(dataDir, 'metrics')
+  const stateFile = join(dataDir, 'state.json')
+  let hasOld = false
+  try {
+    hasOld = (await readdir(metricsDir)).length > 0
+  } catch {
+    hasOld = false
+  }
+  let hasNew = false
+  try {
+    await stat(join(targetDir, 'state.json'))
+    hasNew = true
+  } catch {
+    hasNew = false
+  }
+  if (!hasOld || hasNew) return
+
+  await mkdir(join(targetDir, 'metrics'), { recursive: true })
+  await mkdir(join(targetDir, 'incidents'), { recursive: true })
+  try {
+    for (const f of await readdir(metricsDir)) {
+      await rename(join(metricsDir, f), join(targetDir, 'metrics', f)).catch(() => {})
+    }
+    for (const name of ['incidents', 'state.json', 'events.log']) {
+      const from = join(dataDir, name)
+      try {
+        await rename(from, join(targetDir, name))
+      } catch {
+        // 不存在就跳过
+      }
+    }
+  } catch {
+    // 迁移失败不影响启动，新数据会写进新目录
+  }
+}
+
+/** 主机总览里用的磁盘占用：按块设备去重后取最满的那块。 */
+function maxDiskPct(disks) {
+  if (!Array.isArray(disks) || disks.length === 0) return null
+  const byDev = new Map()
+  for (const d of disks) {
+    if (!d || d.block_dev === undefined || d.used_pct === null) continue
+    const prev = byDev.get(d.block_dev)
+    if (!prev || d.used_pct > prev) byDev.set(d.block_dev, d.used_pct)
+  }
+  let max = null
+  for (const v of byDev.values()) if (max === null || v > max) max = v
+  return max
 }
