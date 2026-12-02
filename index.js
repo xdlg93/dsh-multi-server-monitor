@@ -16,7 +16,7 @@ import { homedir, hostname } from 'node:os'
 import z from '@deepseek-ai/schemastery'
 
 import { Sampler } from './src/sampler.js'
-import { probeCapabilities } from './src/collector.js'
+import { LocalHost, probeLocalCapabilities } from './src/host.js'
 import { buildTrend } from './src/trend.js'
 import { computeBaseline, RULES as BASELINE_RULES } from './src/baseline.js'
 import * as A from './src/alert.js'
@@ -33,7 +33,7 @@ export const Config = z.object({
   host: z.string().default(''),
   enableGpu: z.boolean().default(true),
   enableDocker: z.boolean().default(true),
-  enablePss: z.boolean().default(true),
+  enablePss: z.boolean().default(false),
   alert: z.object({
     enabled: z.boolean().default(true),
     botId: z.string().default(''),
@@ -119,7 +119,9 @@ export async function apply(ctx, config) {
   // ------------------------------------------------------------------
   // 能力探测（阈值初始化需要核数与内存总量）
   // ------------------------------------------------------------------
-  const cap = await probeCapabilities()
+  const localHost = new LocalHost(null)
+  const cap = await probeLocalCapabilities()
+  localHost.caps = cap
   if (!live(config, 'enableGpu', true)) cap.nvidia = false
   if (!live(config, 'enableDocker', true)) cap.docker = false
 
@@ -312,7 +314,7 @@ export async function apply(ctx, config) {
   // ------------------------------------------------------------------
   // 采集循环
   // ------------------------------------------------------------------
-  const sampler = new Sampler(cap)
+  const sampler = new Sampler(localHost, cap)
   let running = false
   let lastRecord = null
   let lastError = null
@@ -378,7 +380,9 @@ export async function apply(ctx, config) {
       await new Promise((r) => setTimeout(r, windowSec * 1000))
       const rec = await sampler.sample({
         host: hostName,
-        pss: live(config, 'enablePss', true),
+        // PSS 需要 root 才读得到 smaps_rollup；非 root 时只能退化成 RSS，
+        // 看板会按记录里的 source 字段如实标注口径。
+        pss: cap.can_pss && live(config, 'enablePss', false),
       })
       lastRecord = rec
       lastError = null

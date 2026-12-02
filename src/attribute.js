@@ -12,16 +12,18 @@
  *   2. 进程 RSS 会把共享内存重复计数（vLLM 4 个 worker 各显示 105 GB，
  *      合计远超物理内存）→ 进程内存优先用 PSS，容器用 cgroup。
  *   3. cgroup memory.current 含 page cache → 必须减掉 inactive_file。
+ *
+ * 所有读取都走传入的 host（见 host.js），所以同一套归因对本地和远程都成立。
  */
 
-import { readFile, readdir } from 'node:fs/promises'
-import { readText } from './collector.js'
+import { readdir } from 'node:fs/promises'
+import { aggregateRemoteProcs } from './remote-parse.js'
 
 const HZ = 100  // /proc/[pid]/stat 的时钟频率，Linux 固定为 100
 
 /** 读一个进程的 stat。comm 可能含空格和括号，从最后一个 ')' 之后切。 */
-export async function readProcStat(pid) {
-  const text = await readText(`/proc/${pid}/stat`)
+export async function readProcStat(host, pid) {
+  const text = await host.read(`/proc/${pid}/stat`)
   if (!text) return null
   const lp = text.lastIndexOf(')')
   if (lp < 0) return null
@@ -38,26 +40,44 @@ export async function readProcStat(pid) {
     utime: Number(f[11]),
     stime: Number(f[12]),
     num_threads: Number(f[17]),
+    starttime: Number(f[19]),
     rss_pages: Number(f[21]),
   }
 }
 
 /** 扫一遍 /proc，拿到所有进程的 CPU 累计时间。 */
-export async function scanProcesses() {
-  let entries
-  try {
-    entries = await readdir('/proc')
-  } catch {
-    return []
+export async function scanProcesses(host) {
+  // 远程快照里已经聚合过：每个 unit 一行，带 ticks / rss / 主进程 pid。
+  if (host.snap) {
+    const out = []
+    for (const [unit, u] of aggregateRemoteProcs(host.snap.procs)) {
+      const p = u.members[0] || [null, 0]
+      out.push({
+        pid: p[0],
+        ppid: p[1],
+        starttime: 0,
+        comm: unit.slice(unit.indexOf(':') + 1),
+        utime: u.ticks,
+        stime: 0,
+        rss_pages: u.rss_pages,
+        num_threads: 1,
+        unit,
+        proc_count: u.proc_count,
+      })
+    }
+    return out
   }
+  const entries = await host.listDir('/proc')
+  if (!entries) return []
   const pids = entries.filter((e) => /^\d+$/.test(e))
-  const results = await Promise.all(pids.map((p) => readProcStat(Number(p))))
+  const results = await Promise.all(pids.map((p) => readProcStat(host, Number(p))))
   return results.filter(Boolean)
 }
 
 /** 读进程所属的 cgroup v2 路径。 */
-export async function readCgroupPath(pid) {
-  const text = await readText(`/proc/${pid}/cgroup`)
+export async function readCgroupPath(host, pid) {
+  if (host.snap) return null   // 远程的 unit 归属已由采集脚本算好
+  const text = await host.read(`/proc/${pid}/cgroup`)
   if (!text) return null
   for (const line of text.split('\n')) {
     if (line.startsWith('0::')) return line.slice(3).trim() || '/'
@@ -80,9 +100,9 @@ export function cgroupUnit(path) {
 }
 
 /** 读 cgroup 的 cpu/memory/io 计数。不需要 root。 */
-export async function readCgroupMetrics(cgPath) {
+export async function readCgroupMetrics(host, cgPath) {
   const base = `/sys/fs/cgroup${cgPath}`
-  const cpuStat = await readText(`${base}/cpu.stat`)
+  const cpuStat = await host.read(`${base}/cpu.stat`)
   if (!cpuStat) return null
   const out = {}
   for (const line of cpuStat.split('\n')) {
@@ -92,13 +112,13 @@ export async function readCgroupMetrics(cgPath) {
       if (Number.isFinite(n)) out[k] = n
     }
   }
-  const memCurrent = await readText(`${base}/memory.current`)
+  const memCurrent = await host.read(`${base}/memory.current`)
   if (memCurrent !== null) {
     const cur = Number(memCurrent.trim())
     if (Number.isFinite(cur)) {
       out.memory_current = cur
       // 减掉 inactive_file：page cache 不算真实占用
-      const memStat = await readText(`${base}/memory.stat`)
+      const memStat = await host.read(`${base}/memory.stat`)
       let inactiveFile = 0
       if (memStat) {
         for (const line of memStat.split('\n')) {
@@ -112,7 +132,7 @@ export async function readCgroupMetrics(cgPath) {
       out.memory_used = Math.max(0, cur - inactiveFile)
     }
   }
-  const ioStat = await readText(`${base}/io.stat`)
+  const ioStat = await host.read(`${base}/io.stat`)
   if (ioStat) {
     let rbytes = 0
     let wbytes = 0
@@ -134,8 +154,9 @@ export async function readCgroupMetrics(cgPath) {
 }
 
 /** 读进程 PSS（kB）。共享内存按比例分摊，是进程级内存最准的口径。需 root。 */
-export async function readPss(pid) {
-  const text = await readText(`/proc/${pid}/smaps_rollup`)
+export async function readPss(host, pid) {
+  if (host.snap) return null   // 远程一律走 RSS，界面会标注口径
+  const text = await host.read(`/proc/${pid}/smaps_rollup`)
   if (!text) return null
   for (const line of text.split('\n')) {
     if (!line.startsWith('Pss:')) continue
@@ -146,8 +167,9 @@ export async function readPss(pid) {
 }
 
 /** 列出 Docker 容器（id → 名字/镜像）。没有 docker 返回空。 */
-export async function listContainers(runFn) {
-  const text = await runFn([
+export async function listContainers(host) {
+  if (host.snap) return host.snap.docker
+  const text = await host.exec([
     'docker', 'ps', '--no-trunc', '--format', '{{.ID}}|{{.Names}}|{{.Image}}|{{.Status}}',
   ], 10000)
   if (!text) return []
@@ -160,10 +182,23 @@ export async function listContainers(runFn) {
   return out
 }
 
+/** 'container:abc' → { type: 'container', name: 'abc' }。 */
+export function unitParts(key) {
+  const s = String(key)
+  const i = s.indexOf(':')
+  if (i < 0) return { type: 'proc', name: s }
+  return { type: s.slice(0, i), name: s.slice(i + 1) }
+}
+
+/** 进程身份：pid 会被复用，starttime 不会。 */
+export function procKey(p) {
+  return `${p.pid}:${p.starttime ?? 0}`
+}
+
 /**
  * 按 unit 聚合 CPU。
  *
- * @param {Map<number, object>} prevProcs 上一次的 pid → stat
+ * @param {Map<string, object>} prevProcs 上一次的 pid:starttime → stat
  * @param {object[]} curProcs 本次的进程列表
  * @param {number} elapsed 两次采样间隔（秒）
  * @param {number} ncpu 核数
@@ -176,27 +211,40 @@ export function attributeCpu(prevProcs, curProcs, elapsed, ncpu, cgroups) {
   let totalCores = 0
 
   for (const p of curProcs) {
-    const prev = prevProcs.get(p.pid)
+    // 用 pid + starttime 做身份，而不是只用 pid：
+    // 60 秒里 pid 完全可能被复用，只看 pid 会把两个进程的计数相减得出负值。
+    const prev = prevProcs.get(procKey(p))
     if (!prev) continue
     const dticks = (p.utime + p.stime) - (prev.utime + prev.stime)
-    if (dticks < 0) continue  // pid 被复用
+    if (dticks < 0) continue
     const cores = dticks / HZ / elapsed
     totalCores += cores
 
-    const { type, name } = cgroupUnit(cgroups.get(p.pid))
-    const key = type === 'proc' ? `proc:${p.comm}` : `${type}:${name}`
-    const label = type === 'proc' ? p.comm : name
+    // p.unit 存在说明这条记录来自远程快照：远端已经按 unit 合并过，
+    // 直接用它，不再靠 cgroup 路径反推。
+    let key = p.unit
+    if (!key) {
+      const { type, name } = cgroupUnit(cgroups.get(p.pid))
+      key = type === 'proc' ? `proc:${p.comm}` : `${type}:${name}`
+    }
+    const { type, name: label } = unitParts(key)
     let u = units.get(key)
     if (!u) {
       u = { unit: key, type, name: label, cpu_cores: 0, proc_count: 0, pids: [], members: [] }
       units.set(key, u)
     }
     u.cpu_cores += cores
-    u.proc_count += 1
+    u.proc_count += p.proc_count || 1
     if (u.pids.length < 12) u.pids.push(p.pid)
     // 记下 (pid, ppid)，循环结束后据此挑出主进程
     u.members.push([p.pid, p.ppid])
-    procs.push({ pid: p.pid, comm: p.comm, cores: Math.round(cores * 1000) / 1000, unit: key })
+    procs.push({
+      pid: p.pid,
+      comm: p.comm,
+      cores: Math.round(cores * 1000) / 1000,
+      unit: key,
+      proc_count: p.proc_count || 1,
+    })
   }
 
   // 主进程 = 组内唯一「父进程不在本组」的那个。
@@ -225,9 +273,10 @@ export function attributeCpu(prevProcs, curProcs, elapsed, ncpu, cgroups) {
  * 按 unit 聚合内存。
  *
  * 容器用 cgroup memory_used（已减 inactive_file）；
- * 其余优先 PSS（需 root），拿不到退化到 RSS 并在 source 里标注。
+ * 其余在显式要求且主机允许时用 PSS（需 root），否则用 RSS，
+ * 并在 source 里标注实际口径，看板据此提示用户。
  */
-export async function attributeMemory(curProcs, cgroups, options = {}) {
+export async function attributeMemory(host, curProcs, cgroups, options = {}) {
   const usePss = options.pss !== false
   const pageSize = 4096
   const units = new Map()
@@ -235,13 +284,16 @@ export async function attributeMemory(curProcs, cgroups, options = {}) {
 
   for (const p of curProcs) {
     const cg = cgroups.get(p.pid)
-    const { type, name } = cgroupUnit(cg)
+    // 远程快照的进程行自带 unit，本地则从 cgroup 路径反推
+    const { type, name } = p.unit ? unitParts(p.unit) : cgroupUnit(cg)
 
     if (type === 'container') {
       const key = `container:${name}`
       let u = containerCache.get(key)
       if (!u) {
-        const m = cg ? await readCgroupMetrics(cg) : null
+        // 远程快照里的容器内存已经按 cgroup 减掉 inactive_file 算好
+        const remote = host.snap?.cgroups?.get(name)
+        const m = remote ?? (cg ? await readCgroupMetrics(host, cg) : null)
         u = {
           unit: key, type, name,
           mem_bytes: m?.memory_used ?? null,
@@ -250,7 +302,7 @@ export async function attributeMemory(curProcs, cgroups, options = {}) {
         containerCache.set(key, u)
         units.set(key, u)
       }
-      u.proc_count += 1
+      u.proc_count += p.proc_count || 1
       if (u.pids.length < 12) u.pids.push(p.pid)
       u.members.push([p.pid, p.ppid])
       continue
@@ -268,13 +320,13 @@ export async function attributeMemory(curProcs, cgroups, options = {}) {
     }
     let bytes = null
     if (usePss) {
-      const pss = await readPss(p.pid)
+      const pss = await readPss(host, p.pid)
       if (pss !== null) bytes = pss * 1024
       else u.source = 'rss'
     }
     if (bytes === null) bytes = p.rss_pages * pageSize
     u.mem_bytes += bytes
-    u.proc_count += 1
+    u.proc_count += p.proc_count || 1
     if (u.pids.length < 12) u.pids.push(p.pid)
     u.members.push([p.pid, p.ppid])
   }
@@ -293,7 +345,7 @@ export async function attributeMemory(curProcs, cgroups, options = {}) {
 }
 
 /** GPU 进程 → unit，含每卡 SM 利用率与显存。 */
-export function attributeGpu(gpuProcs, pmon, gpus, cgroups) {
+export function attributeGpu(gpuProcs, pmon, gpus, cgroups, pidUnits) {
   const uuidToIdx = new Map(gpus.map((g) => [g.uuid, g.index]))
   const smByPid = new Map()
   for (const r of pmon) {
@@ -301,7 +353,11 @@ export function attributeGpu(gpuProcs, pmon, gpus, cgroups) {
   }
   const units = new Map()
   for (const r of gpuProcs) {
-    const { type, name } = cgroupUnit(cgroups.get(r.pid))
+    // 远程快照不带逐 pid 的 cgroup 路径，unit 由进程表直接给出；
+    // 本地没有 pidUnits，退回按 cgroup 反推。
+    const { type, name } = pidUnits?.has(r.pid)
+      ? unitParts(pidUnits.get(r.pid))
+      : cgroupUnit(cgroups.get(r.pid))
     const key = type === 'proc' ? `proc:${name}` : `${type}:${name}`
     let u = units.get(key)
     if (!u) {

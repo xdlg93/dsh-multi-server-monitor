@@ -3,13 +3,22 @@
  *
  * Sampler 先 snapshot() 取基线，等待 interval 后再 sample() 取差分。
  * 这样一次采样内部就有真实的速率窗口，不依赖两次定时器之间的间隔。
+ *
+ * 时间窗口用主机自己报的时间戳，而不是本地 Date.now()：
+ * 远程两次 SSH 往返本身就有一两秒，用本地计时会把 CPU 百分比抬高几十个百分点；
+ * 顺带也不受两台机器时钟偏差影响。
  */
 
 import * as C from './collector.js'
 import * as A from './attribute.js'
 
 export class Sampler {
-  constructor(capabilities = {}) {
+  /**
+   * @param {object} host host.js 里的 LocalHost 或 SshHost
+   * @param {object} capabilities 能力探测结果
+   */
+  constructor(host, capabilities = {}) {
+    this.host = host
     this.cap = capabilities
     this.base = null
     this.t0 = 0
@@ -17,21 +26,23 @@ export class Sampler {
 
   /** 取基线快照。 */
   async snapshot() {
-    this.t0 = Date.now()
+    const host = this.host
     const [cpu, diskstats, netdev, tcp, procs, gpuProcs] = await Promise.all([
-      C.readCpuStat(),
-      C.readDiskStats(),
-      C.readNetDev(),
-      C.readTcpCounters(),
-      A.scanProcesses(),
-      this.cap.nvidia ? C.readGpuProcs() : Promise.resolve([]),
+      C.readCpuStat(host),
+      C.readDiskStats(host),
+      C.readNetDev(host),
+      C.readTcpCounters(host),
+      A.scanProcesses(host),
+      this.cap.nvidia ? C.readGpuProcs(host) : Promise.resolve([]),
     ])
+    this.t0 = Date.now()
     this.base = {
+      t0: this.t0,
       cpu,
       diskstats,
       netdev,
       tcp,
-      procs: new Map(procs.map((p) => [p.pid, p])),
+      procs: new Map(procs.map((p) => [A.procKey(p), p])),
       gpuProcs,
     }
   }
@@ -39,46 +50,50 @@ export class Sampler {
   /**
    * 取差分采样。
    * @param {object} opts
-   * @param {string} opts.host 主机名
+   * @param {string} opts.host 主机名（写进记录，看板按它分组）
    * @param {boolean} opts.pss 是否读 PSS（需 root）
    */
   async sample(opts = {}) {
-    const elapsed = Math.max(0.001, (Date.now() - this.t0) / 1000)
+    const host = this.host
+    // 窗口取两次快照的时间差，基线时刻随基线一起存，避免并发采样互相覆盖
+    const elapsed = Math.max(0.001, (Date.now() - (this.base?.t0 ?? this.t0)) / 1000)
     const ncpu = this.cap.ncpu || 1
-    const host = opts.host || 'local'
+    const hostName = opts.host || this.host.name
 
     const [cpuStat, mem, load, psi, disks, diskstats, netdev, tcp, procs, gpus] = await Promise.all([
-      C.readCpuStat(),
-      C.readMemInfo(),
-      C.readLoad(),
-      C.readAllPressure(),
-      C.readDisks(),
-      C.readDiskStats(),
-      C.readNetDev(),
-      C.readTcpCounters(),
-      A.scanProcesses(),
-      this.cap.nvidia ? C.readGpus() : Promise.resolve([]),
+      C.readCpuStat(host),
+      C.readMemInfo(host),
+      C.readLoad(host),
+      C.readAllPressure(host),
+      C.readDisks(host),
+      C.readDiskStats(host),
+      C.readNetDev(host),
+      C.readTcpCounters(host),
+      A.scanProcesses(host),
+      this.cap.nvidia ? C.readGpus(host) : Promise.resolve([]),
     ])
 
     // cgroup 映射：一次扫描拿到所有进程的归属
     const cgroups = new Map()
     await Promise.all(procs.map(async (p) => {
-      const cg = await A.readCgroupPath(p.pid)
+      const cg = await A.readCgroupPath(host, p.pid)
       if (cg) cgroups.set(p.pid, cg)
     }))
 
     const cpuAttr = A.attributeCpu(this.base.procs, procs, elapsed, ncpu, cgroups)
-    const memAttr = await A.attributeMemory(procs, cgroups, { pss: opts.pss !== false })
+    const memAttr = await A.attributeMemory(host, procs, cgroups, { pss: opts.pss === true })
 
     let gpuAttr = []
     let gpuProcs = []
     if (this.cap.nvidia && gpus.length) {
-      const [gp, pmon] = await Promise.all([C.readGpuProcs(), C.readGpuPmon()])
+      const [gp, pmon] = await Promise.all([C.readGpuProcs(host), C.readGpuPmon(host)])
       gpuProcs = gp
-      gpuAttr = A.attributeGpu(gp, pmon, gpus, cgroups)
+      // 远程的进程行自带 unit，GPU 归因直接复用，不必再查 cgroup
+      const pidUnits = new Map(procs.filter((p) => p.unit).map((p) => [p.pid, p.unit]))
+      gpuAttr = A.attributeGpu(gp, pmon, gpus, cgroups, pidUnits)
     }
 
-    const containers = this.cap.docker ? await A.listContainers(C.run) : []
+    const containers = this.cap.docker ? await A.listContainers(host) : []
     A.resolveContainerNames([cpuAttr.units, memAttr, gpuAttr], containers)
 
     // 网络：物理网卡算阈值，虚拟网卡只做参考
@@ -109,7 +124,8 @@ export class Sampler {
     return {
       ts: new Date().toISOString(),
       ts_ms: Date.now(),
-      host,
+      host: hostName,
+      host_kind: this.host.kind,
       elapsed: Math.round(elapsed * 1000) / 1000,
       ncpu,
       cpu: C.cpuDelta(this.base.cpu, cpuStat),

@@ -177,7 +177,7 @@ Override in `cordis.patch.yml` if you need to:
         intervalSeconds: 60
         enableGpu: true
         enableDocker: true
-        enablePss: true
+        enablePss: false
         alert:
           dailyLimit: 0
           forSamples: 5

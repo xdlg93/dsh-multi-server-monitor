@@ -6,37 +6,13 @@
  *   - 只读：不写 /proc、不杀进程、不重启服务。
  *   - 所有读取失败都返回 null 而不是抛错，缺什么就少什么，
  *     这样在容器、虚拟机、无 GPU 的机器上都能跑。
+ *   - 不直接碰文件系统：一切通过传入的 host（见 host.js）读写，
+ *     同一套解析代码因此对本地和远程都成立。
  */
 
-import { readFile, readdir, stat, statfs } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { cpus, loadavg, totalmem, freemem } from 'node:os'
+import { totalmem, freemem } from 'node:os'
+import { aggregateRemoteProcs } from './remote-parse.js'
 
-const execFileAsync = promisify(execFile)
-
-/** 读文本文件，失败返回 null。 */
-export async function readText(path) {
-  try {
-    return await readFile(path, 'utf8')
-  } catch {
-    return null
-  }
-}
-
-/** 执行只读命令，失败返回 null。 */
-export async function run(cmd, timeout = 10000) {
-  try {
-    const { stdout } = await execFileAsync(cmd[0], cmd.slice(1), {
-      timeout,
-      maxBuffer: 8 * 1024 * 1024,
-    })
-    return stdout
-  } catch {
-    return null
-  }
-}
 
 // ---------------------------------------------------------------------------
 // CPU
@@ -48,8 +24,9 @@ const CPU_FIELDS = [
 ]
 
 /** 解析 /proc/stat 第一行。 */
-export async function readCpuStat() {
-  const text = await readText('/proc/stat')
+export async function readCpuStat(host) {
+  if (host.snap) return host.snap.cpu
+  const text = await host.read('/proc/stat')
   if (!text) return null
   const line = text.split('\n')[0]
   const parts = line.trim().split(/\s+/)
@@ -83,13 +60,21 @@ export function cpuDelta(prev, cur) {
 }
 
 /** 负载与运行中进程数。 */
-export async function readLoad() {
-  const [l1, l5, l15] = loadavg()
+export async function readLoad(host) {
+  if (host.snap) return host.snap.load
+  const text = await host.read('/proc/loadavg')
+  // 负载只从 /proc/loadavg 取：os.loadavg() 读的是本机，对远程主机没有意义。
+  let l1 = null
+  let l5 = null
+  let l15 = null
   let running = null
   let total = null
-  const text = await readText('/proc/loadavg')
   if (text) {
     const parts = text.trim().split(/\s+/)
+    const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : null)
+    l1 = num(parts[0])
+    l5 = num(parts[1])
+    l15 = num(parts[2])
     const frac = parts[3] || ''
     if (frac.includes('/')) {
       const [a, b] = frac.split('/').map(Number)
@@ -105,8 +90,9 @@ export async function readLoad() {
 // ---------------------------------------------------------------------------
 
 /** /proc/pressure/{cpu,memory,io} 的 some 行。老内核没有这个文件，返回 null。 */
-export async function readPressure(kind) {
-  const text = await readText(`/proc/pressure/${kind}`)
+export async function readPressure(host, kind) {
+  if (host.snap) return host.snap.psi?.[kind] ?? null
+  const text = await host.read(`/proc/pressure/${kind}`)
   if (!text) return null
   for (const line of text.split('\n')) {
     if (!line.startsWith('some')) continue
@@ -120,9 +106,9 @@ export async function readPressure(kind) {
   return null
 }
 
-export async function readAllPressure() {
+export async function readAllPressure(host) {
   const [cpu, memory, io] = await Promise.all([
-    readPressure('cpu'), readPressure('memory'), readPressure('io'),
+    readPressure(host, 'cpu'), readPressure(host, 'memory'), readPressure(host, 'io'),
   ])
   return { cpu, memory, io }
 }
@@ -131,8 +117,9 @@ export async function readAllPressure() {
 // 内存
 // ---------------------------------------------------------------------------
 
-export async function readMemInfo() {
-  const text = await readText('/proc/meminfo')
+export async function readMemInfo(host) {
+  if (host.snap) return host.snap.mem
+  const text = await host.read('/proc/meminfo')
   if (!text) {
     // 非 Linux（macOS 等）退化到 os 模块
     const t = totalmem()
@@ -205,17 +192,60 @@ export function blockDeviceName(dev) {
   return base
 }
 
+/** 把 statfs 形状的容量数据转成一条磁盘记录；总量为 0 时返回 null。 */
+function diskRecord(mount, dev, fstype, st) {
+  const bsize = st.bsize || 4096
+  const total = st.blocks * bsize
+  if (!(total > 0)) return null
+  const used = (st.blocks - st.bfree) * bsize
+  const avail = st.bavail * bsize
+  return {
+    mount,
+    dev,
+    block_dev: blockDeviceName(dev),
+    fstype,
+    total_bytes: total,
+    used_bytes: used,
+    avail_bytes: avail,
+    used_pct: used + avail > 0 ? Math.round(used * 10000 / (used + avail)) / 100 : null,
+    inode_pct: st.files > 0
+      ? Math.round((st.files - st.ffree) * 10000 / st.files) / 100
+      : null,
+  }
+}
+
 /**
  * 逐挂载点容量。
  *
  * 口径与 df 一致：已用 = blocks - bfree（含 root 保留块），
  * 使用率 = 已用 / (已用 + 可用)。用 f_bavail 算已用会偏高约 2%。
  */
-export async function readDisks() {
-  const text = await readText('/proc/mounts')
-  if (!text) return []
+export async function readDisks(host) {
+  // 远程快照里 mounts 字段只用来判定「哪些挂载点要报」，容量数据在 df 里；
+  // 这里不能直接当 /proc/mounts 文本解析。
+  const text = host.snap ? null : await host.read('/proc/mounts')
   const out = []
   const seen = new Set()
+  if (host.snap) {
+    // 远程：采集脚本已经按 /proc/mounts 里的真实块设备逐个 df 过，
+    // 容量与 inode 都在 df 里，这里只需按同一套过滤规则挑出来。
+    for (const line of (host.snap.mounts || '').split('\n')) {
+      const parts = line.trim().split(/\s+/)
+      if (parts.length < 3) continue
+      const dev = parts[0]
+      const mount = parts[1].replace(/\\040/g, ' ')
+      const fstype = parts[2]
+      if (SKIP_FS.has(fstype) || !dev.startsWith('/dev/')) continue
+      if (seen.has(mount)) continue
+      seen.add(mount)
+      const st = host.snap.df.get(mount)
+      if (!st) continue
+      out.push(diskRecord(mount, dev, fstype, st))
+    }
+    out.sort((a, b) => a.mount.localeCompare(b.mount))
+    return out
+  }
+  if (!text) return []
   for (const line of text.split('\n')) {
     const parts = line.trim().split(/\s+/)
     if (parts.length < 3) continue
@@ -225,30 +255,16 @@ export async function readDisks() {
     if (SKIP_FS.has(fstype) || !dev.startsWith('/dev/')) continue
     if (seen.has(mount)) continue
     seen.add(mount)
-    let st
+    let st = null
     try {
-      st = await statfs(mount)
+      st = await host.statfs(mount)
     } catch {
-      continue
+      st = null
     }
-    const bsize = st.bsize || 4096
-    const total = st.blocks * bsize
-    if (total <= 0) continue
-    const used = (st.blocks - st.bfree) * bsize
-    const avail = st.bavail * bsize
-    out.push({
-      mount,
-      dev,
-      block_dev: blockDeviceName(dev),
-      fstype,
-      total_bytes: total,
-      used_bytes: used,
-      avail_bytes: avail,
-      used_pct: used + avail > 0 ? Math.round(used * 10000 / (used + avail)) / 100 : null,
-      inode_pct: st.files > 0
-        ? Math.round((st.files - st.ffree) * 10000 / st.files) / 100
-        : null,
-    })
+    // df 在某些挂载点上可能没有输出（例如已卸载或权限不足），跳过而不是崩
+    if (!st) continue
+    const rec = diskRecord(mount, dev, fstype, st)
+    if (rec) out.push(rec)
   }
   out.sort((a, b) => a.mount.localeCompare(b.mount))
   return out
@@ -258,8 +274,8 @@ export async function readDisks() {
 // 磁盘 IO
 // ---------------------------------------------------------------------------
 
-export async function readDiskStats() {
-  const text = await readText('/proc/diskstats')
+export async function readDiskStats(host) {
+  const text = host.snap ? host.snap.diskstats : await host.read('/proc/diskstats')
   if (!text) return {}
   const out = {}
   for (const line of text.split('\n')) {
@@ -306,8 +322,8 @@ export function diskIoDelta(prev, cur, elapsed) {
 /** 虚拟网卡：容器、网桥、veth 等。物理网卡用于阈值判定，虚拟网卡只做参考。 */
 export const VIRTUAL_IFACE = /^(lo|docker|br-|veth|virbr|tun|tap|dummy|bond|kube|flannel|cali)/
 
-export async function readNetDev() {
-  const text = await readText('/proc/net/dev')
+export async function readNetDev(host) {
+  const text = host.snap ? host.snap.netdev : await host.read('/proc/net/dev')
   if (!text) return {}
   const out = {}
   for (const line of text.split('\n').slice(2)) {
@@ -326,8 +342,8 @@ export async function readNetDev() {
   return out
 }
 
-export async function readTcpCounters() {
-  const text = await readText('/proc/net/snmp')
+export async function readTcpCounters(host) {
+  const text = host.snap ? host.snap.snmp : await host.read('/proc/net/snmp')
   if (!text) return null
   let header = null
   const out = {}
@@ -371,15 +387,16 @@ export function netDelta(prev, cur, elapsed) {
 // GPU（可选，没有 nvidia-smi 就返回空数组）
 // ---------------------------------------------------------------------------
 
-export async function hasNvidiaSmi() {
-  const out = await run(['sh', '-c', 'command -v nvidia-smi'], 3000)
+export async function hasNvidiaSmi(host) {
+  const out = await host.exec(['sh', '-c', 'command -v nvidia-smi'], 3000)
   return Boolean(out && out.trim())
 }
 
-export async function readGpus() {
+export async function readGpus(host) {
+  if (host.snap) return host.snap.gpu.gpus
   const q = 'index,uuid,name,utilization.gpu,memory.used,memory.total,'
     + 'temperature.gpu,power.draw,power.limit,clocks.sm,clocks.mem'
-  const text = await run(['nvidia-smi', `--query-gpu=${q}`, '--format=csv,noheader,nounits'])
+  const text = await host.exec(['nvidia-smi', `--query-gpu=${q}`, '--format=csv,noheader,nounits'])
   if (!text) return []
   const num = (x) => {
     const n = Number(String(x).trim())
@@ -411,8 +428,9 @@ export async function readGpus() {
 }
 
 /** GPU 计算进程 → 每卡每 pid 的显存占用。 */
-export async function readGpuProcs() {
-  const text = await run([
+export async function readGpuProcs(host) {
+  if (host.snap) return host.snap.gpu.procs
+  const text = await host.exec([
     'nvidia-smi', '--query-compute-apps=gpu_uuid,pid,used_memory',
     '--format=csv,noheader,nounits',
   ])
@@ -430,8 +448,11 @@ export async function readGpuProcs() {
 }
 
 /** nvidia-smi pmon：每卡每进程的 SM 利用率（需要一次约 1 秒的采样）。 */
-export async function readGpuPmon() {
-  const text = await run(['nvidia-smi', 'pmon', '-c', '1'], 15000)
+export async function readGpuPmon(host) {
+  // 远程快照里不含 pmon：它要单独跑一次 nvidia-smi，而 SM 利用率已经由
+  // --query-gpu 给到每张卡的粒度，逐进程的 SM 占比对归因不关键。
+  if (host.snap) return []
+  const text = await host.exec(['nvidia-smi', 'pmon', '-c', '1'], 15000)
   if (!text) return []
   const out = []
   for (const line of text.split('\n')) {
@@ -445,35 +466,4 @@ export async function readGpuPmon() {
     out.push({ index: gpu, pid, sm_pct: n(f[3]), mem_pct: n(f[4]) })
   }
   return out
-}
-
-// ---------------------------------------------------------------------------
-// 主机画像：一次性探测这台机器有什么能力
-// ---------------------------------------------------------------------------
-
-export async function probeCapabilities() {
-  const [nvidia, dockerBin] = await Promise.all([
-    hasNvidiaSmi(),
-    run(['sh', '-c', 'command -v docker'], 3000),
-  ])
-  const hasCgroupV2 = existsSync('/sys/fs/cgroup/cgroup.controllers')
-  const hasPsi = existsSync('/proc/pressure/memory')
-  // 内存总量用于生成自适应初始阈值
-  let memTotalBytes = 0
-  try {
-    const mem = await readMemInfo()
-    memTotalBytes = Number(mem?.total) || 0
-  } catch {
-    memTotalBytes = 0
-  }
-
-  return {
-    nvidia,
-    docker: Boolean(dockerBin && dockerBin.trim()),
-    cgroup_v2: hasCgroupV2,
-    psi: hasPsi,
-    ncpu: cpus().length,
-    mem_total_bytes: memTotalBytes,
-    platform: process.platform,
-  }
 }

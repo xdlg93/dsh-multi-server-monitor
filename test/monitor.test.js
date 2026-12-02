@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import * as C from '../src/collector.js'
 import * as A from '../src/attribute.js'
 import * as AL from '../src/alert.js'
+import { LocalHost, probeLocalCapabilities } from '../src/host.js'
 
 test('cpuDelta 正确计算各状态占比', () => {
   const prev = { user: 100, nice: 0, system: 50, idle: 850, iowait: 0, irq: 0, softirq: 0, steal: 0, guest: 0, guest_nice: 0 }
@@ -64,8 +65,8 @@ test('attributeCpu 按 unit 聚合且忽略首见进程', () => {
     { pid: 2, comm: 'a', utime: 50, stime: 50, rss_pages: 1, num_threads: 1 },
   ]
   const prev = new Map([
-    [1, { pid: 1, comm: 'a', utime: 0, stime: 0 }],
-    [2, { pid: 2, comm: 'a', utime: 0, stime: 0 }],
+    [A.procKey({ pid: 1 }), { pid: 1, comm: 'a', utime: 0, stime: 0 }],
+    [A.procKey({ pid: 2 }), { pid: 2, comm: 'a', utime: 0, stime: 0 }],
   ])
   const cgroups = new Map([[1, '/system.slice/x.service'], [2, '/system.slice/x.service']])
   const r = A.attributeCpu(prev, cur, 1, 4, cgroups)
@@ -75,6 +76,15 @@ test('attributeCpu 按 unit 聚合且忽略首见进程', () => {
   // (200 + 100) ticks / 100 HZ / 1s = 3 核
   assert.equal(r.units[0].cpu_cores, 3)
   assert.equal(r.units[0].proc_count, 2)
+})
+
+test('attributeCpu 不会把 pid 复用当成同一进程', () => {
+  // 同一个 pid 前后是两个不同进程：starttime 不同，必须跳过而不是算出负值
+  const prev = new Map([[A.procKey({ pid: 9, starttime: 100 }), { pid: 9, starttime: 100, utime: 500, stime: 500 }]])
+  const cur = [{ pid: 9, starttime: 200, comm: 'b', utime: 10, stime: 10, rss_pages: 1, num_threads: 1 }]
+  const r = A.attributeCpu(prev, cur, 1, 4, new Map())
+  assert.equal(r.units.length, 0, 'pid 被复用时不应产生归因')
+  assert.equal(r.total_cores, 0)
 })
 
 test('attribute 在无归因数据时返回空而不是崩', () => {
@@ -215,15 +225,15 @@ test('renderMessage 生成可读告警文本', () => {
   assert.ok(text.length < 1800, '微信单条上限 1800 字符')
 })
 
-test('probeCapabilities 在无 GPU 无 Docker 时也能返回', async () => {
-  const cap = await C.probeCapabilities()
+test('probeLocalCapabilities 在无 GPU 无 Docker 时也能返回', async () => {
+  const cap = await probeLocalCapabilities()
   assert.equal(typeof cap.nvidia, 'boolean')
   assert.equal(typeof cap.docker, 'boolean')
   assert.ok(cap.ncpu >= 1)
 })
 
 test('readDisks 返回的挂载点结构完整', async () => {
-  const disks = await C.readDisks()
+  const disks = await C.readDisks(new LocalHost(null))
   if (disks.length === 0) return  // 容器里可能没有真实挂载
   for (const d of disks) {
     assert.equal(typeof d.mount, 'string')
@@ -232,7 +242,7 @@ test('readDisks 返回的挂载点结构完整', async () => {
 })
 
 test('readGpus 在无 nvidia-smi 时返回空数组', async () => {
-  const gpus = await C.readGpus()
+  const gpus = await C.readGpus(new LocalHost(null))
   assert.ok(Array.isArray(gpus))
 })
 
@@ -243,7 +253,7 @@ test('attributeMemory 每个 unit 都带 pids', async () => {
     { pid: 102, comm: 'svc', utime: 0, stime: 0, rss_pages: 100, num_threads: 1 },
   ]
   const cgroups = new Map([[101, '/system.slice/svc.service'], [102, '/system.slice/svc.service']])
-  const units = await A.attributeMemory(procs, cgroups, { pss: false })
+  const units = await A.attributeMemory(new LocalHost(null), procs, cgroups, { pss: false })
   assert.equal(units.length, 1)
   assert.ok(Array.isArray(units[0].pids), 'pids 必须是数组')
   assert.deepEqual(units[0].pids, [101, 102], '应包含两个进程的 pid')
@@ -253,7 +263,7 @@ test('attributeMemory 容器 unit 也带 pids', async () => {
   const cid = 'b'.repeat(64)
   const cg = `/system.slice/docker-${cid}.scope`
   const procs = [{ pid: 201, comm: 'py', utime: 0, stime: 0, rss_pages: 100, num_threads: 1 }]
-  const units = await A.attributeMemory(procs, new Map([[201, cg]]), { pss: false })
+  const units = await A.attributeMemory(new LocalHost(null), procs, new Map([[201, cg]]), { pss: false })
   assert.equal(units.length, 1)
   assert.equal(units[0].type, 'container')
   assert.deepEqual(units[0].pids, [201])
@@ -267,7 +277,7 @@ test('attributeCpu 挑出主进程：父进程不在组内的那个', () => {
     { pid: 37194, comm: 'Engine', ppid: 32734, utime: 50, stime: 0, rss_pages: 1, num_threads: 1 },
     { pid: 37685, comm: 'Worker', ppid: 37194, utime: 20, stime: 0, rss_pages: 1, num_threads: 1 },
   ]
-  for (const p of cur) prev.set(p.pid, { ...p, utime: 0, stime: 0 })
+  for (const p of cur) prev.set(A.procKey(p), { ...p, utime: 0, stime: 0 })
   const cgroups = new Map(cur.map((p) => [p.pid, '/system.slice/docker-' + 'a'.repeat(64) + '.scope']))
   const r = A.attributeCpu(prev, cur, 1, 4, cgroups)
   assert.equal(r.units.length, 1)
@@ -282,7 +292,7 @@ test('attributeCpu 组内没有根时退化取第一个', () => {
     { pid: 10, comm: 'a', ppid: 11, utime: 10, stime: 0, rss_pages: 1, num_threads: 1 },
     { pid: 11, comm: 'a', ppid: 10, utime: 10, stime: 0, rss_pages: 1, num_threads: 1 },
   ]
-  for (const p of cur) prev.set(p.pid, { ...p, utime: 0, stime: 0 })
+  for (const p of cur) prev.set(A.procKey(p), { ...p, utime: 0, stime: 0 })
   const cgroups = new Map([[10, '/system.slice/x.service'], [11, '/system.slice/x.service']])
   const r = A.attributeCpu(prev, cur, 1, 4, cgroups)
   assert.ok(r.units[0].main_pid !== null && r.units[0].main_pid !== undefined, '应退化取一个，而不是 null')
@@ -294,6 +304,6 @@ test('attributeMemory 也给出 main_pid', async () => {
     { pid: 101, comm: 'svc', ppid: 100, utime: 0, stime: 0, rss_pages: 10, num_threads: 1 },
   ]
   const cgroups = new Map([[100, '/system.slice/svc.service'], [101, '/system.slice/svc.service']])
-  const units = await A.attributeMemory(procs, cgroups, { pss: false })
+  const units = await A.attributeMemory(new LocalHost(null), procs, cgroups, { pss: false })
   assert.equal(units[0].main_pid, 100, 'ppid=1 不在组内，100 是主进程')
 })

@@ -9,7 +9,7 @@
         sampleWindowSeconds: 1
         enableGpu: true
         enableDocker: true
-        enablePss: true
+        enablePss: false
         alert:
           enabled: true
           botId: ''
