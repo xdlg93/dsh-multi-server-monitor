@@ -26,7 +26,8 @@
     "pack:release": "node scripts/pack-release.mjs",
     "publish:index": "node scripts/publish-market-index.mjs",
     "verify:index": "node scripts/verify-index-digests.mjs",
-    "check": "node --test test/*.test.js && node scripts/verify-index-digests.mjs"
+    "check": "node --test test/*.test.js && node scripts/verify-index-digests.mjs",
+    "test:e2e": "node test/remote-e2e.mjs"
   },
   "keywords": [
     "dsh",

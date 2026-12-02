@@ -500,6 +500,9 @@ export async function apply(ctx, config) {
     try {
       // 远程主机每轮先取一次完整快照，采样期间的所有读取都走这份快照
       if (rt.host.kind === 'ssh') {
+        // 远端脚本自带毫秒时间戳；两次快照的时间差就是真实采样窗口，
+        // 不受本地与远端时钟偏差影响。这里只等一个很短的窗口：
+        // SSH 往返本身已经提供了足够长的间隔，再等满 1 秒是浪费。
         const snap = await rt.host.fetch()
         if (!snap) {
           rt.failures += 1
@@ -511,9 +514,14 @@ export async function apply(ctx, config) {
           rt.caps = rt.host.caps
           rt.sampler = new Sampler(rt.host, rt.caps)
         }
+        // 远程：基线与采样各是一份完整快照，两份快照的远端时间戳之差就是窗口。
+        // 再叠加一个很短的本地等待，避免两份快照落到同一毫秒里。
+        await rt.sampler.snapshot()
+        await new Promise((r) => setTimeout(r, 300))
+      } else {
+        await rt.sampler.snapshot()
+        await new Promise((r) => setTimeout(r, windowSec * 1000))
       }
-      await rt.sampler.snapshot()
-      await new Promise((r) => setTimeout(r, windowSec * 1000))
       const rec = await rt.sampler.sample({
         host: rt.entry.name,
         // PSS 需要 root 才读得到 smaps_rollup；非 root 时只能退化成 RSS，

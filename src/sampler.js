@@ -38,6 +38,7 @@ export class Sampler {
     this.t0 = Date.now()
     this.base = {
       t0: this.t0,
+      meta: host.snap?.meta ? { ts_ms: host.snap.meta.ts_ms } : null,
       cpu,
       diskstats,
       netdev,
@@ -55,8 +56,13 @@ export class Sampler {
    */
   async sample(opts = {}) {
     const host = this.host
-    // 窗口取两次快照的时间差，基线时刻随基线一起存，避免并发采样互相覆盖
-    const elapsed = Math.max(0.001, (Date.now() - (this.base?.t0 ?? this.t0)) / 1000)
+    // 窗口取两次快照的远端时间差：远程两次 SSH 往返本身就有一两秒，
+    // 用本地计时会把 CPU 百分比抬高几十个百分点；远端时间戳还顺带抵消了两台机器的时钟偏差。
+    const prevRemote = this.base?.meta?.ts_ms
+    const curRemote = host.snap?.meta?.ts_ms
+    const elapsed = (Number.isFinite(prevRemote) && Number.isFinite(curRemote) && curRemote > prevRemote)
+      ? Math.max(0.001, (curRemote - prevRemote) / 1000)
+      : Math.max(0.001, (Date.now() - (this.base?.t0 ?? this.t0)) / 1000)
     const ncpu = this.cap.ncpu || 1
     const hostName = opts.host || this.host.name
 
