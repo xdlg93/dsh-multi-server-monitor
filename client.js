@@ -17,6 +17,34 @@ window.__ModuleLoader__.load({
       nav: '服务器',
       title: '服务器监控',
       subtitle: '每 {sec} 秒采集一次',
+      memByCgroup: '口径 cgroup',
+      memByPss: '口径 PSS',
+      memByRss: '口径 RSS（非 root，共享内存会重复计）',
+      hostAdd: '＋ 添加主机',
+      hostOverview: '主机总览',
+      hostName: '主机',
+      hostStatus: '状态',
+      hostLastSeen: '最后采集',
+      hostAddress: '地址',
+      hostPort: '端口',
+      hostUser: '用户名',
+      hostKeyPath: '私钥路径',
+      hostTest: '测试连接',
+      hostTesting: '连接中…',
+      hostTestOk: '连接成功',
+      hostAdded: '已添加',
+      hostHint: '目标机需要开启 SSH 并已配置免密登录（ssh-copy-id）。插件不在目标机上安装任何东西，只用 sh 和 awk 读 /proc。',
+      hostRemoveConfirm: '删除主机 {name} 及其历史数据？此操作不可恢复。',
+      statusOk: '正常',
+      statusDown: '失联',
+      statusPending: '等待首次采集',
+      statusDisabled: '已暂停',
+      justNow: '刚刚',
+      minutesAgo: '分钟前',
+      save: '保存',
+      saving: '保存中…',
+      cancel: '取消',
+      remove: '删除',
       refresh: '刷新',
       refreshing: '采集中…',
       loading: '读取中…',
@@ -110,6 +138,34 @@ window.__ModuleLoader__.load({
       nav: 'Server',
       title: 'Server monitor',
       subtitle: 'Sampled every {sec} seconds',
+      memByCgroup: 'by cgroup',
+      memByPss: 'by PSS',
+      memByRss: 'by RSS (non-root, shared memory counted twice)',
+      hostAdd: '+ Add host',
+      hostOverview: 'Hosts',
+      hostName: 'Host',
+      hostStatus: 'Status',
+      hostLastSeen: 'Last sample',
+      hostAddress: 'Address',
+      hostPort: 'Port',
+      hostUser: 'User',
+      hostKeyPath: 'Private key',
+      hostTest: 'Test connection',
+      hostTesting: 'Connecting…',
+      hostTestOk: 'Connected',
+      hostAdded: 'Added',
+      hostHint: 'The target needs SSH enabled and key-based login (ssh-copy-id). Nothing is installed there; the probe only uses sh and awk to read /proc.',
+      hostRemoveConfirm: 'Delete host {name} and its history? This cannot be undone.',
+      statusOk: 'OK',
+      statusDown: 'Unreachable',
+      statusPending: 'Awaiting first sample',
+      statusDisabled: 'Paused',
+      justNow: 'just now',
+      minutesAgo: 'min ago',
+      save: 'Save',
+      saving: 'Saving…',
+      cancel: 'Cancel',
+      remove: 'Delete',
       refresh: 'Refresh',
       refreshing: 'Sampling…',
       loading: 'Loading…',
@@ -898,21 +954,231 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ------------------------------------------------------------------
+    // 多机：主机切换器 + 主机总览 + 添加主机表单
+    // ------------------------------------------------------------------
+
+    const STATUS_STYLE = {
+      ok: { dot: '#22c55e', label: 'statusOk' },
+      down: { dot: '#ef4444', label: 'statusDown' },
+      pending: { dot: '#f59e0b', label: 'statusPending' },
+      disabled: { dot: '#9ca3af', label: 'statusDisabled' },
+    }
+
+    function HostSwitcher({ hosts, current, onSelect, onAdd, t }) {
+      return h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
+        (hosts || []).map((host) => {
+          const st = STATUS_STYLE[host.status] || STATUS_STYLE.pending
+          const active = host.name === current
+          return h('button', {
+            key: host.name,
+            style: {
+              ...S.btn,
+              display: 'inline-flex', alignItems: 'center', gap: '6px',
+              background: active ? 'var(--dsw-alias-bg-selected, #e8f0fe)' : undefined,
+              fontWeight: active ? 600 : 400,
+              opacity: host.enabled ? 1 : 0.55,
+            },
+            onClick: () => onSelect(host.name),
+            title: host.error || '',
+          },
+            h('span', { style: { width: '8px', height: '8px', borderRadius: '50%', background: st.dot } }),
+            host.name,
+            host.kind === 'ssh' ? h('span', { style: S.small }, 'SSH') : null,
+          )
+        }),
+        h('button', { style: S.btn, onClick: onAdd }, t('hostAdd')),
+      )
+    }
+
+    /** 一屏看全部主机。点一行即切换过去。 */
+    function HostOverview({ hosts, current, onSelect, t }) {
+      const rows = hosts || []
+      return h(CollapsiblePanel, { id: 'hosts', title: t('hostOverview'), t },
+        h('div', { style: S.tableWrap }, h('table', { style: S.table },
+          h('thead', null, h('tr', null,
+            h('th', { style: S.th }, t('hostName')),
+            h('th', { style: S.th }, t('hostStatus')),
+            h('th', { style: { ...S.th, textAlign: 'right' } }, 'CPU'),
+            h('th', { style: { ...S.th, textAlign: 'right' } }, t('mem')),
+            h('th', { style: { ...S.th, textAlign: 'right' } }, t('disk')),
+            h('th', { style: { ...S.th, textAlign: 'right' } }, t('hostLastSeen')),
+            h('th', { style: S.th }, ''),
+          )),
+          h('tbody', null, rows.map((host) => {
+            const st = STATUS_STYLE[host.status] || STATUS_STYLE.pending
+            const m = host.metrics || {}
+            const age = host.last_ok_at ? Math.round((Date.now() - host.last_ok_at) / 60000) : null
+            return h('tr', {
+              key: host.name,
+              style: { cursor: 'pointer', background: host.name === current ? 'var(--dsw-alias-bg-subtle, #f8fafc)' : undefined },
+              onClick: () => onSelect(host.name),
+            },
+              h('td', { style: S.td }, host.name + (host.kind === 'ssh' ? ' · SSH' : ' · 本机')),
+              h('td', { style: S.td },
+                h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
+                  h('span', { style: { width: '8px', height: '8px', borderRadius: '50%', background: st.dot } }),
+                  t(st.label),
+                  host.status === 'down' && host.error
+                    ? h('span', { style: S.small, title: host.error }, ` · ${String(host.error).slice(0, 40)}`)
+                    : null,
+                )),
+              h('td', { style: { ...S.td, textAlign: 'right' } }, m.cpu_util === null || m.cpu_util === undefined ? '—' : `${fmt(m.cpu_util, 1)}%`),
+              h('td', { style: { ...S.td, textAlign: 'right' } }, m.mem_used_pct === null || m.mem_used_pct === undefined ? '—' : `${fmt(m.mem_used_pct, 1)}%`),
+              h('td', { style: { ...S.td, textAlign: 'right' } }, m.disk_used_pct === null || m.disk_used_pct === undefined ? '—' : `${fmt(m.disk_used_pct, 1)}%`),
+              h('td', { style: { ...S.td, textAlign: 'right' } }, age === null ? '—' : age <= 0 ? t('justNow') : `${age} ${t('minutesAgo')}`),
+              h('td', { style: S.td },
+                host.kind === 'ssh'
+                  ? h('button', {
+                    style: { ...S.btn, padding: '2px 8px', fontSize: '12px' },
+                    onClick: (e) => { e.stopPropagation(); onManage(host.name) },
+                  }, t('remove'))
+                  : null),
+            )
+          })),
+        )),
+      )
+    }
+
+    /**
+     * 添加主机表单。
+     *
+     * 先「测试连接」再保存：连不上的配置存下来只会变成一条永远失败的记录，
+     * 用户还要再回来删。服务端保存前也会再测一次。
+     */
+    function HostForm({ onClose, onAdded, t }) {
+      const [form, setForm] = React.useState({ name: '', host: '', port: 22, user: '', keyPath: '~/.ssh/id_ed25519' })
+      const [testing, setTesting] = React.useState(false)
+      const [saving, setSaving] = React.useState(false)
+      const [msg, setMsg] = React.useState(null)
+
+      const payload = () => ({
+        name: form.name.trim(),
+        ssh: {
+          host: form.host.trim(),
+          port: Number(form.port) || 22,
+          user: form.user.trim(),
+          keyPath: form.keyPath.trim(),
+        },
+      })
+
+      const field = (label, key, extra = {}) => h('label', { style: { display: 'flex', flexDirection: 'column', gap: '4px', flex: '1 1 160px' } },
+        h('span', { style: S.small }, label),
+        h('input', {
+          style: S.input,
+          value: form[key],
+          onChange: (e) => setForm({ ...form, [key]: e.target.value }),
+          ...extra,
+        }),
+      )
+
+      const post = async (path) => {
+        const r = await fetch(API + path, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload()),
+        })
+        return { ok: r.ok, data: await r.json().catch(() => ({})) }
+      }
+
+      return h('div', { style: { ...S.panel, borderColor: 'var(--dsw-alias-border-strong, #94a3b8)' } },
+        h('div', { style: S.panelHeader },
+          h('div', { style: S.sectionTitle }, t('hostAdd')),
+          h('button', { style: S.btn, marginLeft: 'auto', onClick: onClose }, t('cancel')),
+        ),
+        h('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap' } },
+          field(t('hostName'), 'name', { placeholder: 'web01' }),
+          field(t('hostAddress'), 'host', { placeholder: '10.0.0.5' }),
+          field(t('hostPort'), 'port', { type: 'number' }),
+          field(t('hostUser'), 'user', { placeholder: 'root' }),
+          field(t('hostKeyPath'), 'keyPath'),
+        ),
+        h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', marginTop: '10px' } },
+          h('button', {
+            style: S.btn,
+            disabled: testing || !form.host.trim(),
+            onClick: async () => {
+              setTesting(true)
+              setMsg(null)
+              try {
+                const r = await post('/hosts/test')
+                setMsg({ ok: r.ok, text: r.ok ? `${t('hostTestOk')}：${r.data.detail || ''}` : (r.data.error || `HTTP`) })
+              } catch (e) {
+                setMsg({ ok: false, text: String(e?.message || e) })
+              }
+              setTesting(false)
+            },
+          }, testing ? t('hostTesting') : t('hostTest')),
+          h('button', {
+            style: { ...S.btn, fontWeight: 600 },
+            disabled: saving || !form.name.trim() || !form.host.trim(),
+            onClick: async () => {
+              setSaving(true)
+              setMsg(null)
+              try {
+                const r = await post('/hosts/add')
+                if (!r.ok) {
+                  setMsg({ ok: false, text: r.data.error || `HTTP` })
+                } else {
+                  setMsg({ ok: true, text: `${t('hostAdded')}：${r.data.added}（${r.data.detail || ''}）` })
+                  onAdded(r.data.added)
+                }
+              } catch (e) {
+                setMsg({ ok: false, text: String(e?.message || e) })
+              }
+              setSaving(false)
+            },
+          }, saving ? t('saving') : t('save')),
+        ),
+        msg ? h('div', { style: msg.ok ? S.ok : S.notice }, msg.text) : null,
+        h('div', { style: S.small }, t('hostHint')),
+      )
+    }
+
+    /** 删除主机：远程主机连同历史数据一起删，本机不可删。 */
+    async function onRemoveHost(name, t, bump) {
+      if (!name) return
+      // 删除是不可逆的，先确认一次
+      if (typeof window !== 'undefined' && !window.confirm(t('hostRemoveConfirm', { name }))) return
+      try {
+        const r = await fetch(API + '/hosts/remove', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name }),
+        })
+        if (r.ok) bump((x) => x + 1)
+      } catch {
+        // 失败时保持原状，看板下一轮刷新会显示服务端状态
+      }
+    }
+
     function Panel({ t }) {
       const [data, setData] = React.useState(null)
       const [targets, setTargets] = React.useState({ available: false, targets: [] })
       const [tick, setTick] = React.useState(0)
       const [loadError, setLoadError] = React.useState('')
       const [refreshing, setRefreshing] = React.useState(false)
+      // 当前选中的主机。默认取服务端报告的本机名。
+      const [host, setHost] = React.useState('')
+      const [hosts, setHosts] = React.useState([])
+      const [showForm, setShowForm] = React.useState(false)
 
       React.useEffect(() => {
         let alive = true
         async function load() {
           try {
-            const r = await fetch(`${API}/summary`, { credentials: 'same-origin' })
+            const q = host ? `?host=${encodeURIComponent(host)}` : ''
+            const r = await fetch(`${API}/summary${q}`, { credentials: 'same-origin' })
             if (!r.ok) throw new Error(`HTTP ${r.status}`)
             const d = await r.json()
-            if (alive) { setData(d); setLoadError('') }
+            if (!alive) return
+            setData(d)
+            setLoadError('')
+            if (Array.isArray(d.hosts)) setHosts(d.hosts)
+            // 服务端返回实际使用的主机名（未指定时是本机），据此同步选中项
+            if (!host && d.host) setHost(d.host)
           } catch (e) {
             if (alive) setLoadError(String(e?.message ?? e))
           }
@@ -920,7 +1186,7 @@ window.__ModuleLoader__.load({
         load()
         const id = setInterval(load, REFRESH_MS)
         return () => { alive = false; clearInterval(id) }
-      }, [tick])
+      }, [tick, host])
 
       React.useEffect(() => {
         let alive = true
@@ -975,6 +1241,16 @@ window.__ModuleLoader__.load({
       const intervalSec = data.interval_seconds || 60
       const ageMin = rec.ts_ms ? (Date.now() - rec.ts_ms) / 60000 : null
       const stale = ageMin !== null && ageMin > (intervalSec * 3) / 60
+      // 进程级内存口径：PSS 需要 root，非 root 一律是 RSS，
+      // 而 RSS 会把共享内存重复计数（vLLM 4 个 worker 各显示 105 GB）。
+      // 界面上如实标出来，避免用户拿它去对比物理内存。
+      const memSources = new Set((rec.attr?.mem_units || []).map((u) => u.source).filter(Boolean))
+      const memSource = memSources.size === 0
+        ? ''
+        : memSources.has('cgroup') && memSources.size === 1 ? t('memByCgroup')
+          : memSources.has('pss') && memSources.size === 1 ? t('memByPss')
+            : t('memByRss')
+
       const currentTarget = data.alert?.botId && data.alert?.targetId
         ? `${data.alert.botId}|${data.alert.targetId}` : ''
 
@@ -990,6 +1266,8 @@ window.__ModuleLoader__.load({
         setTick((x) => x + 1)
       }
 
+      const selectHost = (name) => { setHost(name); setShowForm(false) }
+
       return h('div', { style: S.wrap },
         h('div', { style: S.header },
           h('div', { style: S.h1 }, t('title')),
@@ -1002,7 +1280,7 @@ window.__ModuleLoader__.load({
               // 点刷新要真的重新采一次，而不是把内存里的旧记录再读一遍
               setRefreshing(true)
               try {
-                await fetch(API + '/refresh', {
+                await fetch(API + '/refresh' + (host ? `?host=${encodeURIComponent(host)}` : ''), {
                   method: 'POST',
                   credentials: 'same-origin',
                   headers: { 'content-type': 'application/json' },
@@ -1016,6 +1294,31 @@ window.__ModuleLoader__.load({
             },
           }, refreshing ? t('refreshing') : t('refresh')),
         ),
+        hosts.length > 0
+          ? h(HostSwitcher, {
+            hosts,
+            current: host || rec.host,
+            onSelect: selectHost,
+            onAdd: () => setShowForm((v) => !v),
+            t,
+          })
+          : null,
+        showForm
+          ? h(HostForm, {
+            t,
+            onClose: () => setShowForm(false),
+            onAdded: (name) => { setShowForm(false); setHost(name); setTick((x) => x + 1) },
+          })
+          : null,
+        hosts.length > 1
+          ? h(HostOverview, {
+            hosts,
+            current: host || rec.host,
+            onSelect: selectHost,
+            onManage: (name) => onRemoveHost(name, t, setTick),
+            t,
+          })
+          : null,
         stale ? h('div', { style: S.notice }, t('stale', { min: fmt(ageMin, 0) })) : null,
         data.error ? h('div', { style: S.notice }, t('error', { msg: data.error })) : null,
 
@@ -1032,7 +1335,8 @@ window.__ModuleLoader__.load({
               label: t('mem'), value: fmt(mem.used_pct, 1), unit: '%', pct: mem.used_pct,
               detail: `${t('avail')} ${fmt((mem.avail || 0) / 2 ** 30, 0)} GiB`
                 + (mem.swap_used_pct !== null && mem.swap_used_pct !== undefined
-                  ? ` · ${t('swap')} ${fmt(mem.swap_used_pct, 0)}%` : ''),
+                  ? ` · ${t('swap')} ${fmt(mem.swap_used_pct, 0)}%` : '')
+                + ` · ${memSource}`,
             }),
             h(Card, {
               label: t('net'), value: fmt(tcp.retrans_pct, 2), unit: '%',
@@ -1053,7 +1357,7 @@ window.__ModuleLoader__.load({
           ) : null,
         ),
 
-        h(TrendSection, { t, thresholds: data.thresholds }),
+        h(TrendSection, { t, thresholds: data.thresholds, host }),
 
         h(TopPanel, { rec, t }),
 
@@ -1376,7 +1680,7 @@ window.__ModuleLoader__.load({
     }
 
     /** 趋势区块：范围切换 + 指标图例 + 图表。 */
-    function TrendSection({ t, thresholds }) {
+    function TrendSection({ t, thresholds, host }) {
       const [range, setRange] = React.useState('24h')
       const [selected, setSelected] = React.useState(DEFAULT_CHART_METRICS)
       const [data, setData] = React.useState(null)
@@ -1384,10 +1688,12 @@ window.__ModuleLoader__.load({
       const [hover, setHover] = React.useState(null)
       const [loading, setLoading] = React.useState(false)
 
+      // 趋势图只在本机有基线；远程主机的数据目录还没接进基线链路
       const load = React.useCallback(async (rng) => {
         setLoading(true)
         try {
-          const res = await fetch(API + '/trend?range=' + encodeURIComponent(rng), {
+          const q = host ? `&host=${encodeURIComponent(host)}` : ''
+          const res = await fetch(API + '/trend?range=' + encodeURIComponent(rng) + q, {
             credentials: 'same-origin',
           })
           if (!res.ok) throw new Error('HTTP ' + res.status)
@@ -1399,7 +1705,8 @@ window.__ModuleLoader__.load({
         } finally {
           setLoading(false)
         }
-      }, [])
+        // 主机变了必须重新取数，否则切过去还显示上一台的曲线
+      }, [host])
 
       React.useEffect(() => { load(range) }, [range, load])
 
