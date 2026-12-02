@@ -1,10 +1,11 @@
 # dsh-multi-server-monitor
 
-Monitors the Linux server your [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) runs on:
-CPU, memory, GPU, disk and network. When a threshold is breached it **names the service or container
-responsible** and pushes an alert to your IM.
+Monitors the Linux servers your [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)
+can reach, the local one and remote ones over SSH: CPU, memory, GPU, disk and network. When a
+threshold is breached it **names the service or container responsible** and pushes an alert to your IM.
 
-Install it and it works — no agent to deploy, no config file to edit, no Python.
+Install it and it works — no agent to deploy on the monitored machines, no config file to edit,
+no Python.
 
 ## Why this exists
 
@@ -24,7 +25,8 @@ This plugin takes a different position:
 
 ## What it does
 
-1. **Collects** every 60 seconds from `/proc`, `/sys`, `nvidia-smi` and `docker ps`. Read-only.
+1. **Collects** every 60 seconds (120 for remote hosts) from `/proc`, `/sys`, `nvidia-smi` and
+   `docker ps`. Read-only, and on a remote host it is one `sh` script over SSH.
 2. **Attributes** a breach to a `container:`, `service:` or `proc:` unit using cgroup v2.
 3. **Alerts** through DSH-IM (WeChat / QQ / any configured channel) after N consecutive samples.
 4. **Records** an incident snapshot so you can investigate later.
@@ -147,19 +149,42 @@ might be 0.09%. Small samples are noise, not outages.
 
 The plugin registers two tools so the model can answer questions directly:
 
-- `server_status` — current metrics plus the top services behind each resource
-- `server_incidents` — recent breaches with the attributed cause
+- `server_status` — current metrics plus the top services behind each resource; pass `host` to
+  pick a host, omit it for an overview of all of them
+- `server_incidents` — recent breaches with the attributed cause; pass `host` for a remote host
+
+## Remote hosts
+
+Add a host from the dashboard: name, address, port, user and the path to a private key. The form
+tests the connection before saving, and the server tests it again, so a config that cannot connect
+never gets stored.
+
+What the monitored machine needs:
+
+- SSH with key-based login (`ssh-copy-id`). Passwords are not supported and are never stored.
+- `sh`, `awk` and `df`, which every Linux has.
+
+Nothing is installed there. Each sample runs one script that reads `/proc` and `/sys`, aggregates
+the result on that machine, and returns about 44 KB even with 4000 processes. On a 4-core machine
+that costs roughly one second of CPU per sample, which is why remote hosts default to 120 seconds.
+
+The probe drops kernel threads, merges plain processes by name, and expands containers and services
+per process so GPU memory can still be attributed to the right container.
+
+Each host keeps its own data, alert state machine and daily push quota. One noisy host cannot use
+up the quota another host needs.
 
 ## Data layout
 
 ```
 $DSH_HOME/dsh-multi-server-monitor/
-├── metrics/metrics-YYYY-MM-DD.jsonl   # one line per sample
-├── incidents/YYYY/MM/DD/INC-*.json    # full snapshot per breach
-├── thresholds.json
-├── settings.json                       # alert destination
-├── events.log
-└── state.json                          # alert state machine
+├── hosts.json                          # local host + SSH hosts, no secrets
+├── thresholds.json                     # defaults for every host
+└── hosts/<name>/
+    ├── metrics/metrics-YYYY-MM-DD.jsonl   # one line per sample
+    ├── incidents/YYYY/MM/DD/INC-*.json    # full snapshot per breach
+    ├── events.log
+    └── state.json                         # alert state machine
 ```
 
 Retention runs on every sample: metrics after 14 days, incidents after 90,
@@ -174,10 +199,12 @@ Override in `cordis.patch.yml` if you need to:
     - id: server-monitor
       name: dsh-multi-server-monitor
       config:
-        intervalSeconds: 60
+        intervalSeconds: 60          # local sampling
+        remoteIntervalSeconds: 120   # SSH hosts, overridable per host
+        maxConcurrentHosts: 3
         enableGpu: true
         enableDocker: true
-        enablePss: false
+        enablePss: false             # true only helps when running as root
         alert:
           dailyLimit: 0
           forSamples: 5
@@ -187,7 +214,11 @@ Override in `cordis.patch.yml` if you need to:
 
 - **Collection only runs while the DSH Host runs.** If the Host is down, nothing is sampled.
   For whole-machine failure detection, use an external monitor.
-- **PSS requires root** for exact per-process memory. Containers are unaffected because they use cgroup.
+- **Memory attribution uses RSS unless the collector runs as root.** RSS counts shared memory once
+  per process, so a process group can appear to use more than the machine has. Containers are
+  unaffected because they read cgroup. The dashboard states which figure it shows.
+- **Remote hosts do not learn their own thresholds yet.** Baseline recommendations cover the local
+  host; remote hosts use the global thresholds.
 - **Linux only.** On macOS the plugin starts but only reports memory and load.
 - **Trend history is limited to the retention window.** Metrics older than 14 days are deleted,
   so the 30-day view only shows what is still on disk.
@@ -196,7 +227,8 @@ Override in `cordis.patch.yml` if you need to:
 ## Development
 
 ```sh
-node --test test/*.test.js
+node --test test/*.test.js   # unit tests
+node test/remote-e2e.mjs     # runs the real SSH probe script through the sampler
 ```
 
 ## Releasing
