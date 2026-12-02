@@ -68,3 +68,30 @@ test('loadHosts 在无文件时给出只有本机的默认清单', async () => {
 test('HOST_NAME_RE 接受常见命名', () => {
   for (const n of ['web01', 'db-1', 'a.b', 'Host_2']) assert.ok(HOST_NAME_RE.test(n), n)
 })
+
+test('迁移用复制而不是移动：原插件的数据目录必须保持完整', async () => {
+  // 这是实际踩过的坑：迁移把 dsh-server-monitor 的 metrics 和 state.json 搬走了，
+  // 那个插件随即采集失败、在看板上消失。
+  const { mkdtemp, writeFile, readdir, readFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { migrateLocalData } = await import('../src/migrate.js')
+
+  const root = await mkdtemp(join(tmpdir(), 'mon-migrate-'))
+  const old = join(root, 'old')
+  const target = join(root, 'new')
+  await writeFile(join(root, '.keep'), '')
+  const { mkdir } = await import('node:fs/promises')
+  await mkdir(join(old, 'metrics'), { recursive: true })
+  await writeFile(join(old, 'metrics', 'metrics-2026-12-01.jsonl'), '{"a":1}\n')
+  await writeFile(join(old, 'state.json'), '{"alerts":{}}')
+
+  await migrateLocalData(old, target)
+
+  assert.deepEqual(await readdir(join(old, 'metrics')), ['metrics-2026-12-01.jsonl'], '原目录必须保留')
+  assert.equal(await readFile(join(old, 'state.json'), 'utf8'), '{"alerts":{}}', '原 state.json 必须保留')
+  assert.deepEqual(await readdir(join(target, 'metrics')), ['metrics-2026-12-01.jsonl'], '新目录要有一份')
+  assert.equal(await readFile(join(target, 'state.json'), 'utf8'), '{"alerts":{}}')
+
+  await rm(root, { recursive: true, force: true })
+})

@@ -10,7 +10,7 @@
  * 写默认配置。用户只需在设置里挑一个推送目标。
  */
 
-import { readFile, writeFile, mkdir, readdir, stat, rename, rm } from 'node:fs/promises'
+import { readFile, writeFile, mkdir, readdir, copyFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir, hostname } from 'node:os'
 import z from '@deepseek-ai/schemastery'
@@ -19,6 +19,7 @@ import { Sampler } from './src/sampler.js'
 import { LocalHost, probeLocalCapabilities } from './src/host.js'
 import { localDay } from './src/day.js'
 import { loadHosts, saveHosts, validateHost, hostDataDir } from './src/hosts.js'
+import { migrateLocalData } from './src/migrate.js'
 import { SshHost, testSsh } from './src/ssh-host.js'
 import { buildTrend } from './src/trend.js'
 import { computeBaseline, RULES as BASELINE_RULES } from './src/baseline.js'
@@ -1270,62 +1271,4 @@ async function listIncidents(dataDir, limit) {
   await walk(root, 0)
   out.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
   return out.slice(0, limit)
-}
-
-/**
- * 把旧版本放在根目录的采集数据搬到 hosts/<名字>/ 下。
- *
- * 只搬一次：目标目录已有 metrics 或 state.json 就跳过。
- * 用 rename 而不是复制，搬完之后根目录不再有第二份数据，
- * 避免保留策略和读取逻辑两边都能看到同一批文件。
- */
-async function migrateLocalData(dataDir, targetDir) {
-  const metricsDir = join(dataDir, 'metrics')
-  const stateFile = join(dataDir, 'state.json')
-  let hasOld = false
-  try {
-    hasOld = (await readdir(metricsDir)).length > 0
-  } catch {
-    hasOld = false
-  }
-  let hasNew = false
-  try {
-    await stat(join(targetDir, 'state.json'))
-    hasNew = true
-  } catch {
-    hasNew = false
-  }
-  if (!hasOld || hasNew) return
-
-  await mkdir(join(targetDir, 'metrics'), { recursive: true })
-  await mkdir(join(targetDir, 'incidents'), { recursive: true })
-  try {
-    for (const f of await readdir(metricsDir)) {
-      await rename(join(metricsDir, f), join(targetDir, 'metrics', f)).catch(() => {})
-    }
-    for (const name of ['incidents', 'state.json', 'events.log']) {
-      const from = join(dataDir, name)
-      try {
-        await rename(from, join(targetDir, name))
-      } catch {
-        // 不存在就跳过
-      }
-    }
-  } catch {
-    // 迁移失败不影响启动，新数据会写进新目录
-  }
-}
-
-/** 主机总览里用的磁盘占用：按块设备去重后取最满的那块。 */
-function maxDiskPct(disks) {
-  if (!Array.isArray(disks) || disks.length === 0) return null
-  const byDev = new Map()
-  for (const d of disks) {
-    if (!d || d.block_dev === undefined || d.used_pct === null) continue
-    const prev = byDev.get(d.block_dev)
-    if (!prev || d.used_pct > prev) byDev.set(d.block_dev, d.used_pct)
-  }
-  let max = null
-  for (const v of byDev.values()) if (max === null || v > max) max = v
-  return max
 }
