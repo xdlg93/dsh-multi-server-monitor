@@ -45,7 +45,9 @@ const checks = [
   ['探针 5 秒内完成', probeMs < 5000, `${probeMs}ms`],
   // 两份探针之间的真实间隔约 3 秒，如果退回本地计时会得到 0.3 秒
   ['采样窗口用远端时间戳', rec.elapsed > 1.5 && rec.elapsed < 6, `${rec.elapsed}s`],
+  // CPU 是两次快照之差；如果采样前没重新取快照，这里会恒为 null
   ['CPU 有值', rec.cpu !== null && rec.cpu.util >= 0, JSON.stringify(rec.cpu?.util)],
+  ['CPU 归因有核数', (rec.attr.cpu_total_cores || 0) > 0, String(rec.attr.cpu_total_cores)],
   ['内存有值', rec.mem?.used_pct > 0, `${rec.mem?.used_pct}%`],
   ['磁盘有值', rec.disks.length > 0, `${rec.disks.length} 个挂载点`],
   ['GPU 归因到容器', rec.attr.gpu_units[0]?.type === 'container', rec.attr.gpu_units[0]?.name],

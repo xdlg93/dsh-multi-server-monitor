@@ -518,6 +518,15 @@ export async function apply(ctx, config) {
         // 再叠加一个很短的本地等待，避免两份快照落到同一毫秒里。
         await rt.sampler.snapshot()
         await new Promise((r) => setTimeout(r, 300))
+        // 采样前必须重新取一份快照：Sampler.sample() 的所有读取都走 host.snap，
+        // 不刷新就等于拿基线那份数据和自己相减，CPU 差分恒为 0。
+        const snap2 = await rt.host.fetch()
+        if (!snap2) {
+          rt.failures += 1
+          rt.lastError = rt.host.lastError || 'SSH 采样失败'
+          await A.appendLog(rt.dataDir, `${new Date().toISOString()}  HOST-FAIL  ${rt.lastError}`)
+          return
+        }
       } else {
         await rt.sampler.snapshot()
         await new Promise((r) => setTimeout(r, windowSec * 1000))
