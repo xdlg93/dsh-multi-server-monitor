@@ -95,3 +95,17 @@ test('迁移用复制而不是移动：原插件的数据目录必须保持完�
 
   await rm(root, { recursive: true, force: true })
 })
+
+test('patch 条目 id 必须与原插件不同', async () => {
+  // 两个插件的 cordis.patch.yml 都用 `- id: server-monitor` 时，
+  // DSH loader 按 id 识别条目，后插入的会顶掉前一个，
+  // 表现为侧边栏只剩一个入口、另一个插件的路由返回 400/503。
+  const { readFile } = await import('node:fs/promises')
+  const { fileURLToPath } = await import('node:url')
+  const { dirname, join } = await import('node:path')
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const yml = await readFile(join(root, 'cordis.patch.yml'), 'utf8')
+  const id = yml.match(/^\s*- id:\s*(\S+)/m)?.[1]
+  assert.equal(id, 'multi-server-monitor', '插件 patch 条目 id 必须唯一')
+  assert.notEqual(id, 'server-monitor', '不能与原插件共用 id')
+})

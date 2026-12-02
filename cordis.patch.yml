@@ -2,7 +2,7 @@
 # 默认配置全部留空，插件首次运行会在 $DSH_HOME/dsh-multi-server-monitor/ 下
 # 自动建目录、写默认阈值，用户只需在侧边栏「服务器」里挑一个推送目标。
 - insert:
-    - id: server-monitor
+    - id: multi-server-monitor
       name: dsh-multi-server-monitor
       config:
         intervalSeconds: 60

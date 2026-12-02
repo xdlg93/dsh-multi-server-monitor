@@ -196,7 +196,7 @@ Override in `cordis.patch.yml` if you need to:
 
 ```yaml
 - insert:
-    - id: server-monitor
+    - id: multi-server-monitor
       name: dsh-multi-server-monitor
       config:
         intervalSeconds: 60          # local sampling
