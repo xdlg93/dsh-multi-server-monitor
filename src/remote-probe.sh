@@ -160,13 +160,31 @@ if [ -r /sys/fs/cgroup/cgroup.controllers ]; then
 fi
 
 EMIT GPU
+# 装了 nvidia-smi 不等于有可用 GPU：驱动没加载时它会打印报错并以非零退出，
+# 直接跑会让整条 ssh 命令失败，SSH 客户端于是把已经收完的 stdout 整个丢掉。
+# 所以先确认真的能拿到数据，失败就当没有 GPU。
+#
+# 注意 nvidia-smi 在驱动没加载时会把报错打到 **stdout** 并以 0 退出，
+# 所以光看退出码和 stderr 都拦不住，只能检查首行是不是数字。
 if command -v nvidia-smi >/dev/null 2>&1; then
-  nvidia-smi --query-gpu=index,uuid,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,clocks.sm,clocks.mem --format=csv,noheader,nounits 2>/dev/null
-  printf '@@\n'
-  nvidia-smi --query-compute-apps=gpu_uuid,pid,used_memory --format=csv,noheader,nounits 2>/dev/null
+  gpu_out=$(nvidia-smi --query-gpu=index,uuid,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,power.limit,clocks.sm,clocks.mem --format=csv,noheader,nounits 2>/dev/null)
+  case "$gpu_out" in
+    [0-9]*) ;;
+    *) gpu_out= ;;
+  esac
+  if [ -n "$gpu_out" ]; then
+    printf '%s\n' "$gpu_out"
+    printf '@@\n'
+    nvidia-smi --query-compute-apps=gpu_uuid,pid,used_memory --format=csv,noheader,nounits 2>/dev/null || true
+  fi
 fi
 
 EMIT DOCKER
 if command -v docker >/dev/null 2>&1; then
-  docker ps --no-trunc --format '{{.ID}}|{{.Names}}|{{.Image}}|{{.Status}}' 2>/dev/null
+  docker ps --no-trunc --format '{{.ID}}|{{.Names}}|{{.Image}}|{{.Status}}' 2>/dev/null || true
 fi
+
+# 最后一行命令的退出码会成为整条 ssh 的退出码。
+# 非零会让 SSH 客户端判定失败并丢弃全部输出，所以脚本末尾显式归零：
+# 个别段落失败（没有 GPU、docker 权限不足）不该让整份采样作废。
+exit 0

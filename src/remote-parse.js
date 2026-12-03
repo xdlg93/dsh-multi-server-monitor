@@ -256,6 +256,8 @@ export function parseGpu(section) {
   for (const line of (gpuPart || '').split('\n')) {
     if (!line.trim()) continue
     const f = line.split(',').map((s) => s.trim())
+    // 驱动没加载时 nvidia-smi 会把报错打到 stdout，首列不是数字就不是 GPU 行
+    if (!/^\d+$/.test(f[0])) continue
     if (f.length < 9) continue
     gpus.push({
       index: Number(f[0]),

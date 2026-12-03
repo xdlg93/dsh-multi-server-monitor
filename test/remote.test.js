@@ -262,3 +262,43 @@ test('远程快照的容器名能换回可读名字', () => {
   assert.equal(units[0].name, 'vllm-ds41-csf')
   assert.equal(units[0].image, 'vllm:csf')
 })
+
+test('探针遇到无 GPU 驱动时必须正常退出', async () => {
+  // 实际故障：目标机装了 nvidia-smi 但驱动没加载，它会往 stdout 打报错、
+  // 以 0 退出。SSH 客户端看到非零退出码会丢弃已经收完的 stdout，
+  // 插件表现为「采集错误」且没有任何数据。
+  // 这里用 PATH 里的假 nvidia-smi 模拟这台机器。
+  const { mkdtemp, writeFile, chmod, rm, readFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join, dirname } = await import('node:path')
+  const { fileURLToPath } = await import('node:url')
+  const { execFile } = await import('node:child_process')
+  const { promisify } = await import('node:util')
+
+  const root = await mkdtemp(join(tmpdir(), 'probe-gpu-'))
+  const fake = join(root, 'nvidia-smi')
+  await writeFile(fake, '#!/bin/sh\necho "NVIDIA-SMI has failed because it couldn\'t communicate with the NVIDIA driver."\nexit 0\n')
+  await chmod(fake, 0o755)
+
+  const script = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'remote-probe.sh')
+  const env = { ...process.env, PATH: `${root}:${process.env.PATH}` }
+  const { stdout } = await promisify(execFile)('sh', [script], { env, maxBuffer: 32 * 1024 * 1024 })
+
+  assert.equal(stdout.includes('NVIDIA-SMI has failed'), false, '报错不能混进 GPU 段')
+  assert.ok(stdout.includes('===GPU==='), 'GPU 段仍要存在，只是为空')
+  assert.ok(stdout.includes('===DOCKER==='), '后续段落必须完整')
+  assert.ok(stdout.includes('===PROCS==='))
+
+  // 退出码必须为 0：非零会让 SSH 客户端丢掉全部输出
+  const r = await promisify(execFile)('sh', [script], { env, maxBuffer: 32 * 1024 * 1024 })
+    .then(() => 0, (e) => e.code ?? 1)
+  assert.equal(r, 0, '脚本必须以 0 退出')
+
+  await rm(root, { recursive: true, force: true })
+})
+
+test('GPU 段混入 nvidia-smi 报错时不产生假 GPU', () => {
+  const gpu = R.parseGpu('NVIDIA-SMI has failed because it could not communicate with the driver.\n@@\n')
+  assert.deepEqual(gpu.gpus, [], '报错文本不能被当成 GPU 行')
+  assert.deepEqual(gpu.procs, [])
+})
