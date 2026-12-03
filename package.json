@@ -26,9 +26,10 @@
     "pack:release": "node scripts/pack-release.mjs",
     "publish:index": "node scripts/publish-market-index.mjs",
     "verify:index": "node scripts/verify-index-digests.mjs",
-    "check": "node --test test/*.test.js && node test/collision-check.mjs",
+    "check": "node --test test/*.test.js && node test/collision-check.mjs && node test/smoke-routes.mjs",
     "test:e2e": "node test/remote-e2e.mjs",
-    "check:collisions": "node test/collision-check.mjs"
+    "check:collisions": "node test/collision-check.mjs",
+    "check:routes": "node test/smoke-routes.mjs"
   },
   "keywords": [
     "dsh",

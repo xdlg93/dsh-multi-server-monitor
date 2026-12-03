@@ -1272,3 +1272,17 @@ async function listIncidents(dataDir, limit) {
   out.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
   return out.slice(0, limit)
 }
+
+/** 主机总览里用的磁盘占用：按块设备去重后取最满的那块。 */
+function maxDiskPct(disks) {
+  if (!Array.isArray(disks) || disks.length === 0) return null
+  const byDev = new Map()
+  for (const d of disks) {
+    if (!d || d.block_dev === undefined || d.used_pct === null || d.used_pct === undefined) continue
+    const prev = byDev.get(d.block_dev)
+    if (prev === undefined || d.used_pct > prev) byDev.set(d.block_dev, d.used_pct)
+  }
+  let max = null
+  for (const v of byDev.values()) if (max === null || v > max) max = v
+  return max
+}
