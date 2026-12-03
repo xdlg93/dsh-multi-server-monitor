@@ -20,6 +20,12 @@ window.__ModuleLoader__.load({
       memByCgroup: '口径 cgroup',
       memByPss: '口径 PSS',
       memByRss: '口径 RSS（非 root，共享内存会重复计）',
+      hostEdit: '编辑主机',
+      hostLabel: '显示名',
+      hostLocalNote: '本机只能改显示名与采集间隔，不能改连接参数。',
+      hostUpdated: '已保存',
+      hostInterval: '采集间隔（秒）',
+      edit: '编辑',
       hostAdd: '＋ 添加主机',
       hostOverview: '主机总览',
       hostName: '主机',
@@ -55,13 +61,15 @@ window.__ModuleLoader__.load({
       cpu: 'CPU',
       mem: '内存',
       gpu: 'GPU',
+      util: '利用率',
+      memTotal: '总量',
+      gpuNone: '无可用 GPU',
+      cards: '卡',
       disk: '磁盘',
-      net: '网络',
       load: '负载',
       iowait: 'IO 等待',
       avail: '可用',
       swap: 'Swap',
-      retrans: 'TCP 重传',
       cores: '核',
       topTitle: '资源占用 TOP',
       topCpu: 'CPU 占用 TOP',
@@ -139,6 +147,12 @@ window.__ModuleLoader__.load({
       memByCgroup: 'by cgroup',
       memByPss: 'by PSS',
       memByRss: 'by RSS (non-root, shared memory counted twice)',
+      hostEdit: 'Edit host',
+      hostLabel: 'Display name',
+      hostLocalNote: 'The local host has no connection settings; only its display name and interval can change.',
+      hostUpdated: 'Saved',
+      hostInterval: 'Interval (seconds)',
+      edit: 'Edit',
       hostAdd: '+ Add host',
       hostOverview: 'Hosts',
       hostName: 'Host',
@@ -173,13 +187,15 @@ window.__ModuleLoader__.load({
       cpu: 'CPU',
       mem: 'Memory',
       gpu: 'GPU',
+      util: 'util',
+      memTotal: 'total',
+      gpuNone: 'No usable GPU',
+      cards: 'card(s)',
       disk: 'Disks',
-      net: 'Network',
       load: 'Load',
       iowait: 'IO wait',
       avail: 'available',
       swap: 'Swap',
-      retrans: 'TCP retrans',
       cores: 'cores',
       topTitle: 'Resource TOP',
       topCpu: 'Top CPU',
@@ -972,6 +988,9 @@ window.__ModuleLoader__.load({
             style: {
               ...S.btn,
               display: 'inline-flex', alignItems: 'center', gap: '6px',
+              // 按钮内的名称和 SSH 标签必须待在同一行：
+              // 默认 white-space 允许换行，窄屏时会被拆成两行
+              whiteSpace: 'nowrap', flexWrap: 'nowrap',
               background: active ? 'var(--dsw-alias-bg-selected, #e8f0fe)' : undefined,
               fontWeight: active ? 600 : 400,
               opacity: host.enabled ? 1 : 0.55,
@@ -979,9 +998,11 @@ window.__ModuleLoader__.load({
             onClick: () => onSelect(host.name),
             title: host.error || '',
           },
-            h('span', { style: { width: '8px', height: '8px', borderRadius: '50%', background: st.dot } }),
-            host.name,
-            host.kind === 'ssh' ? h('span', { style: S.small }, 'SSH') : null,
+            h('span', { style: { width: '8px', height: '8px', borderRadius: '50%', background: st.dot, flexShrink: 0 } }),
+            h('span', { style: { whiteSpace: 'nowrap' } }, host.label || host.name),
+            host.kind === 'ssh'
+              ? h('span', { style: { ...S.small, whiteSpace: 'nowrap', opacity: 0.7 } }, 'SSH')
+              : null,
           )
         }),
         h('button', { style: S.btn, onClick: onAdd }, t('hostAdd')),
@@ -989,7 +1010,7 @@ window.__ModuleLoader__.load({
     }
 
     /** 一屏看全部主机。点一行即切换过去。 */
-    function HostOverview({ hosts, current, onSelect, t }) {
+    function HostOverview({ hosts, current, onSelect, onManage, onEdit, t }) {
       const rows = hosts || []
       return h(CollapsiblePanel, { id: 'hosts', title: t('hostOverview'), t },
         h('div', { style: S.tableWrap }, h('table', { style: S.table },
@@ -997,6 +1018,7 @@ window.__ModuleLoader__.load({
             h('th', { style: S.th }, t('hostName')),
             h('th', { style: S.th }, t('hostStatus')),
             h('th', { style: { ...S.th, textAlign: 'right' } }, 'CPU'),
+            h('th', { style: { ...S.th, textAlign: 'right' } }, 'GPU'),
             h('th', { style: { ...S.th, textAlign: 'right' } }, t('mem')),
             h('th', { style: { ...S.th, textAlign: 'right' } }, t('disk')),
             h('th', { style: { ...S.th, textAlign: 'right' } }, t('hostLastSeen')),
@@ -1011,7 +1033,8 @@ window.__ModuleLoader__.load({
               style: { cursor: 'pointer', background: host.name === current ? 'var(--dsw-alias-bg-subtle, #f8fafc)' : undefined },
               onClick: () => onSelect(host.name),
             },
-              h('td', { style: S.td }, host.name + (host.kind === 'ssh' ? ' · SSH' : ' · 本机')),
+              h('td', { style: S.td },
+                (host.label || host.name) + (host.kind === 'ssh' ? ' · SSH' : ' · 本机')),
               h('td', { style: S.td },
                 h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
                   h('span', { style: { width: '8px', height: '8px', borderRadius: '50%', background: st.dot } }),
@@ -1021,16 +1044,29 @@ window.__ModuleLoader__.load({
                     : null,
                 )),
               h('td', { style: { ...S.td, textAlign: 'right' } }, m.cpu_util === null || m.cpu_util === undefined ? '—' : `${fmt(m.cpu_util, 1)}%`),
+              // GPU 列只显示利用率；悬停给卡数与显存，避免再加一列把表挤爆
+              h('td', {
+                style: { ...S.td, textAlign: 'right' },
+                title: m.gpu_count
+                  ? `${m.gpu_count} 卡 · 显存 ${m.gpu_mem_pct === null || m.gpu_mem_pct === undefined ? '—' : fmt(m.gpu_mem_pct, 1) + '%'}`
+                  : '无可用 GPU',
+              }, m.gpu_util === null || m.gpu_util === undefined ? '—' : `${fmt(m.gpu_util, 0)}%`),
               h('td', { style: { ...S.td, textAlign: 'right' } }, m.mem_used_pct === null || m.mem_used_pct === undefined ? '—' : `${fmt(m.mem_used_pct, 1)}%`),
               h('td', { style: { ...S.td, textAlign: 'right' } }, m.disk_used_pct === null || m.disk_used_pct === undefined ? '—' : `${fmt(m.disk_used_pct, 1)}%`),
               h('td', { style: { ...S.td, textAlign: 'right' } }, age === null ? '—' : age <= 0 ? t('justNow') : `${age} ${t('minutesAgo')}`),
               h('td', { style: S.td },
-                host.kind === 'ssh'
-                  ? h('button', {
+                h('span', { style: { display: 'inline-flex', gap: '4px' } },
+                  h('button', {
                     style: { ...S.btn, padding: '2px 8px', fontSize: '12px' },
-                    onClick: (e) => { e.stopPropagation(); onManage(host.name) },
-                  }, t('remove'))
-                  : null),
+                    onClick: (e) => { e.stopPropagation(); onEdit(host) },
+                  }, t('edit')),
+                  host.kind === 'ssh'
+                    ? h('button', {
+                      style: { ...S.btn, padding: '2px 8px', fontSize: '12px' },
+                      onClick: (e) => { e.stopPropagation(); onManage(host.name) },
+                    }, t('remove'))
+                    : null,
+                )),
             )
           })),
         )),
@@ -1043,21 +1079,57 @@ window.__ModuleLoader__.load({
      * 先「测试连接」再保存：连不上的配置存下来只会变成一条永远失败的记录，
      * 用户还要再回来删。服务端保存前也会再测一次。
      */
-    function HostForm({ onClose, onAdded, t }) {
-      const [form, setForm] = React.useState({ name: '', host: '', port: 22, user: '', keyPath: '~/.ssh/id_ed25519' })
+    /**
+     * 添加或编辑主机。
+     *
+     * 传了 host 就是编辑模式：预填当前值，保存走 /hosts/update。
+     * 「主机名」是目录名，只在添加时可填；编辑时改成「显示名」，
+     * 因为它只影响面板，不动目录。
+     */
+    function HostForm({ onClose, onAdded, onSaved, editing, t }) {
+      const isEdit = Boolean(editing)
+      const [form, setForm] = React.useState(() => (isEdit
+        ? {
+          name: editing.name,
+          label: editing.label || editing.name,
+          host: editing.ssh?.host || '',
+          port: editing.ssh?.port || 22,
+          user: editing.ssh?.user || '',
+          keyPath: editing.ssh?.keyPath || '',
+          intervalSeconds: editing.interval_seconds || '',
+        }
+        : { name: '', label: '', host: '', port: 22, user: '', keyPath: '~/.ssh/id_ed25519', intervalSeconds: '' }))
       const [testing, setTesting] = React.useState(false)
       const [saving, setSaving] = React.useState(false)
       const [msg, setMsg] = React.useState(null)
 
-      const payload = () => ({
-        name: form.name.trim(),
-        ssh: {
-          host: form.host.trim(),
-          port: Number(form.port) || 22,
-          user: form.user.trim(),
-          keyPath: form.keyPath.trim(),
-        },
-      })
+      const payload = () => (isEdit
+        ? {
+          name: editing.name,
+          label: form.label.trim(),
+          intervalSeconds: form.intervalSeconds === '' ? null : Number(form.intervalSeconds),
+          ...(editing.kind === 'ssh'
+            ? {
+              ssh: {
+                host: form.host.trim(),
+                port: Number(form.port) || 22,
+                user: form.user.trim(),
+                keyPath: form.keyPath.trim(),
+              },
+            }
+            : {}),
+        }
+        : {
+          name: form.name.trim(),
+          label: form.label.trim() || form.name.trim(),
+          intervalSeconds: form.intervalSeconds === '' ? null : Number(form.intervalSeconds),
+          ssh: {
+            host: form.host.trim(),
+            port: Number(form.port) || 22,
+            user: form.user.trim(),
+            keyPath: form.keyPath.trim(),
+          },
+        })
 
       const field = (label, key, extra = {}) => h('label', { style: { display: 'flex', flexDirection: 'column', gap: '4px', flex: '1 1 160px' } },
         h('span', { style: S.small }, label),
@@ -1081,15 +1153,23 @@ window.__ModuleLoader__.load({
 
       return h('div', { style: { ...S.panel, borderColor: 'var(--dsw-alias-border-strong, #94a3b8)' } },
         h('div', { style: S.panelHeader },
-          h('div', { style: S.sectionTitle }, t('hostAdd')),
+          h('div', { style: S.sectionTitle },
+            isEdit ? `${t('hostEdit')}：${editing.label || editing.name}` : t('hostAdd')),
           h('button', { style: S.btn, marginLeft: 'auto', onClick: onClose }, t('cancel')),
         ),
         h('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap' } },
-          field(t('hostName'), 'name', { placeholder: 'web01' }),
-          field(t('hostAddress'), 'host', { placeholder: '10.0.0.5' }),
-          field(t('hostPort'), 'port', { type: 'number' }),
-          field(t('hostUser'), 'user', { placeholder: 'root' }),
-          field(t('hostKeyPath'), 'keyPath'),
+          // 添加时填主机名（决定目录名）；编辑时只能改显示名，目录名保持不动
+          isEdit
+            ? field(t('hostLabel'), 'label', { placeholder: editing.name })
+            : field(t('hostName'), 'name', { placeholder: 'web01' }),
+          isEdit && editing.kind === 'local'
+            ? h('div', { style: { ...S.small, flex: '1 1 100%' } }, t('hostLocalNote'))
+            : null,
+          isEdit && editing.kind === 'local' ? null : field(t('hostAddress'), 'host', { placeholder: '10.0.0.5' }),
+          isEdit && editing.kind === 'local' ? null : field(t('hostPort'), 'port', { type: 'number' }),
+          isEdit && editing.kind === 'local' ? null : field(t('hostUser'), 'user', { placeholder: 'root' }),
+          isEdit && editing.kind === 'local' ? null : field(t('hostKeyPath'), 'keyPath'),
+          field(t('hostInterval'), 'intervalSeconds', { type: 'number', placeholder: '60' }),
         ),
         h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', marginTop: '10px' } },
           h('button', {
@@ -1109,14 +1189,19 @@ window.__ModuleLoader__.load({
           }, testing ? t('hostTesting') : t('hostTest')),
           h('button', {
             style: { ...S.btn, fontWeight: 600 },
-            disabled: saving || !form.name.trim() || !form.host.trim(),
+            disabled: saving || (isEdit
+              ? !form.label.trim()
+              : (!form.name.trim() || !form.host.trim())),
             onClick: async () => {
               setSaving(true)
               setMsg(null)
               try {
-                const r = await post('/hosts/add')
+                const r = await post(isEdit ? '/hosts/update' : '/hosts/add')
                 if (!r.ok) {
                   setMsg({ ok: false, text: r.data.error || `HTTP` })
+                } else if (isEdit) {
+                  setMsg({ ok: true, text: t('hostUpdated') })
+                  onSaved(editing.name)
                 } else {
                   setMsg({ ok: true, text: `${t('hostAdded')}：${r.data.added}（${r.data.detail || ''}）` })
                   onAdded(r.data.added)
@@ -1161,6 +1246,7 @@ window.__ModuleLoader__.load({
       const [host, setHost] = React.useState('')
       const [hosts, setHosts] = React.useState([])
       const [showForm, setShowForm] = React.useState(false)
+      const [editing, setEditing] = React.useState(null)
 
       React.useEffect(() => {
         let alive = true
@@ -1233,7 +1319,6 @@ window.__ModuleLoader__.load({
       const rec = data.record
       const cpu = rec.cpu || {}
       const mem = rec.mem || {}
-      const tcp = rec.net?.tcp || {}
       const gpus = rec.gpu || []
       const intervalSec = data.interval_seconds || 60
       const ageMin = rec.ts_ms ? (Date.now() - rec.ts_ms) / 60000 : null
@@ -1241,6 +1326,16 @@ window.__ModuleLoader__.load({
       // 进程级内存口径：PSS 需要 root，非 root 一律是 RSS，
       // 而 RSS 会把共享内存重复计数（vLLM 4 个 worker 各显示 105 GB）。
       // 界面上如实标出来，避免用户拿它去对比物理内存。
+      // GPU 概览卡：全部卡合计。
+      // 利用率按卡数取平均（每张卡各自 0-100%，加起来没有意义）；
+      // 显存按「已用总量 / 总量」算，而不是把百分比相加。
+      const gpuUtilAvg = gpus.length
+        ? gpus.reduce((sum, g) => sum + (Number(g.util_pct) || 0), 0) / gpus.length
+        : null
+      const gpuMemTotal = gpus.reduce((sum, g) => sum + (Number(g.mem_total_mb) || 0), 0)
+      const gpuMemUsed = gpus.reduce((sum, g) => sum + (Number(g.mem_used_mb) || 0), 0)
+      const gpuMemPct = gpuMemTotal > 0 ? (gpuMemUsed / gpuMemTotal) * 100 : null
+
       const memSources = new Set((rec.attr?.mem_units || []).map((u) => u.source).filter(Boolean))
       const memSource = memSources.size === 0
         ? ''
@@ -1296,23 +1391,28 @@ window.__ModuleLoader__.load({
             hosts,
             current: host || rec.host,
             onSelect: selectHost,
-            onAdd: () => setShowForm((v) => !v),
+            // 正在编辑时点「添加主机」：清掉编辑对象并强制打开空白表单，
+            // 而不是把表单关掉（之前的 toggle 在编辑态下表现为「点一下就没」）
+            onAdd: () => { setEditing(null); setShowForm(true) },
             t,
           })
           : null,
         showForm
           ? h(HostForm, {
             t,
-            onClose: () => setShowForm(false),
-            onAdded: (name) => { setShowForm(false); setHost(name); setTick((x) => x + 1) },
+            editing,
+            onClose: () => { setShowForm(false); setEditing(null) },
+            onAdded: (name) => { setShowForm(false); setEditing(null); setHost(name); setTick((x) => x + 1) },
+            onSaved: () => { setShowForm(false); setEditing(null); setTick((x) => x + 1) },
           })
           : null,
-        hosts.length > 1
+        hosts.length > 0
           ? h(HostOverview, {
             hosts,
             current: host || rec.host,
             onSelect: selectHost,
             onManage: (name) => onRemoveHost(name, t, setTick),
+            onEdit: (host) => { setEditing(host); setShowForm(true) },
             t,
           })
           : null,
@@ -1328,17 +1428,23 @@ window.__ModuleLoader__.load({
               label: t('cpu'), value: fmt(cpu.util, 1), unit: '%', pct: cpu.util,
               detail: `${t('iowait')} ${fmt(cpu.iowait, 1)}% · ${t('load')} ${fmt(rec.load?.load1, 2)}`,
             }),
+            // GPU 利用率单独一张卡：下面那排是逐卡显存，这里看的是「卡整体忙不忙」，
+            // 两者口径不同，所以各占一张，不合并。
             h(Card, {
-              label: t('mem'), value: fmt(mem.used_pct, 1), unit: '%', pct: mem.used_pct,
-              detail: `${t('avail')} ${fmt((mem.avail || 0) / 2 ** 30, 0)} GiB`
-                + (mem.swap_used_pct !== null && mem.swap_used_pct !== undefined
-                  ? ` · ${t('swap')} ${fmt(mem.swap_used_pct, 0)}%` : '')
-                + ` · ${memSource}`,
+              label: t('gpu'),
+              value: gpus.length ? fmt(gpuUtilAvg, 0) : '—',
+              unit: gpus.length ? '%' : '',
+              pct: gpus.length ? gpuUtilAvg : null,
+              detail: gpus.length
+                ? `${gpus.length} ${t('cards')} · ${t('mem')} ${fmt(gpuMemUsed / 1024, 0)}/${fmt(gpuMemTotal / 1024, 0)} GiB`
+                : t('gpuNone'),
             }),
             h(Card, {
-              label: t('net'), value: fmt(tcp.retrans_pct, 2), unit: '%',
-              pct: tcp.retrans_pct ? Math.min(100, tcp.retrans_pct * 20) : 0,
-              detail: `${t('retrans')} · ${tcp.curr_estab ?? '—'} conn`,
+              label: t('mem'), value: fmt(mem.used_pct, 1), unit: '%', pct: mem.used_pct,
+              detail: `${t('memTotal')} ${fmt((mem.total || 0) / 2 ** 30, 0)} GiB`
+                + ` · ${t('avail')} ${fmt((mem.avail || 0) / 2 ** 30, 0)} GiB`
+                + (mem.swap_used_pct !== null && mem.swap_used_pct !== undefined
+                  ? ` · ${t('swap')} ${fmt(mem.swap_used_pct, 0)}%` : ''),
             }),
             h(DiskCard, { disks: rec.disks || [], t }),
           ),
@@ -1349,7 +1455,7 @@ window.__ModuleLoader__.load({
               label: `GPU ${g.index}`,
               value: fmt(g.mem_used_pct, 1), unit: '%',
               pct: g.mem_used_pct,
-              detail: `util ${fmt(g.util_pct, 0)}% · ${fmt(g.temp_c, 0)}°C · ${fmt(g.power_w, 0)}W`,
+              detail: `${t('util')} ${fmt(g.util_pct, 0)}% · ${fmt(g.temp_c, 0)}°C · ${fmt(g.power_w, 0)}W`,
             }))),
           ) : null,
         ),

@@ -1,6 +1,6 @@
 {
   "name": "dsh-multi-server-monitor",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Monitors the Linux servers your DSH can reach, local and over SSH: CPU, memory, GPU, disk and network, with threshold alerts that name the service or container responsible",
   "type": "module",
   "main": "index.js",
@@ -26,10 +26,11 @@
     "pack:release": "node scripts/pack-release.mjs",
     "publish:index": "node scripts/publish-market-index.mjs",
     "verify:index": "node scripts/verify-index-digests.mjs",
-    "check": "node --test test/*.test.js && node test/collision-check.mjs && node test/smoke-routes.mjs",
+    "check": "node --test test/*.test.js && node test/client-check.mjs && node test/collision-check.mjs && node test/smoke-routes.mjs",
     "test:e2e": "node test/remote-e2e.mjs",
     "check:collisions": "node test/collision-check.mjs",
-    "check:routes": "node test/smoke-routes.mjs"
+    "check:routes": "node test/smoke-routes.mjs",
+    "check:client": "node test/client-check.mjs"
   },
   "keywords": [
     "dsh",

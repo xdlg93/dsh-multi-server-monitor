@@ -123,3 +123,44 @@ test('客户端 locale 命名空间不能与原插件重复', async () => {
   const bound = [...src.matchAll(/locale\.bind\('([^']+)'/g)].map((m) => m[1])
   assert.deepEqual(bound, ns, 'register 与 bind 必须用同一个命名空间')
 })
+
+test('label 与 name 分离：改名只动显示名，不动目录名', async () => {
+  const { mkdtemp, writeFile, readFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { loadHosts, saveHosts, HOST_LABEL_RE } = await import('../src/hosts.js')
+
+  const root = await mkdtemp(join(tmpdir(), 'hosts-label-'))
+  await writeFile(join(root, 'hosts.json'), JSON.stringify({
+    version: 1,
+    hosts: [
+      { name: 'ps', label: '训练机', kind: 'local', enabled: true },
+      { name: 'code', label: '推理机', kind: 'ssh', enabled: true, ssh: { host: '10.0.0.9', port: 3021, user: 'xdl' } },
+    ],
+  }))
+
+  const list = await loadHosts(root, 'ignored')
+  assert.equal(list.hosts[0].name, 'ps', '目录名保持不变')
+  assert.equal(list.hosts[0].label, '训练机', '显示名可以任意')
+  assert.equal(list.hosts[1].name, 'code')
+  assert.equal(list.hosts[1].label, '推理机')
+
+  // 老数据没有 label 时回退到 name
+  await writeFile(join(root, 'hosts.json'), JSON.stringify({
+    version: 1,
+    hosts: [{ name: 'ps', kind: 'local', enabled: true }],
+  }))
+  const legacy = await loadHosts(root, 'ignored')
+  assert.equal(legacy.hosts[0].label, 'ps')
+
+  await rm(root, { recursive: true, force: true })
+})
+
+test('显示名允许中文与空格，拒绝斜杠和换行', async () => {
+  const { HOST_LABEL_RE } = await import('../src/hosts.js')
+  assert.ok(HOST_LABEL_RE.test('训练机'))
+  assert.ok(HOST_LABEL_RE.test('gpu box 1'))
+  assert.ok(!HOST_LABEL_RE.test('a/b'))
+  assert.ok(!HOST_LABEL_RE.test('a\nb'))
+  assert.ok(!HOST_LABEL_RE.test(''))
+})

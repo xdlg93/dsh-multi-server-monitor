@@ -18,7 +18,7 @@ import z from '@deepseek-ai/schemastery'
 import { Sampler } from './src/sampler.js'
 import { LocalHost, probeLocalCapabilities } from './src/host.js'
 import { localDay } from './src/day.js'
-import { loadHosts, saveHosts, validateHost, hostDataDir } from './src/hosts.js'
+import { loadHosts, saveHosts, validateHost, hostDataDir, HOST_LABEL_RE } from './src/hosts.js'
 import { migrateLocalData } from './src/migrate.js'
 import { SshHost, testSsh } from './src/ssh-host.js'
 import { buildTrend } from './src/trend.js'
@@ -136,7 +136,9 @@ export async function apply(ctx, config) {
   // ------------------------------------------------------------------
   let hostList = await loadHosts(dataDir, hostName)
   const localEntry = hostList.hosts.find((h) => h.kind === 'local')
+  // name 是目录名，只在首次确定；label 是面板显示名，用户可随时改
   localEntry.name = localEntry.name === 'local' ? (hostName || 'local') : localEntry.name
+  localEntry.label = localEntry.label || localEntry.name
 
   // 本地数据目录从「根目录」迁到「hosts/<名字>/」。
   // 旧版本的 metrics/incidents/state.json 直接在根目录下，迁移一次后原样可用。
@@ -385,6 +387,10 @@ export async function apply(ctx, config) {
           existing.host.timeoutMs = remoteTimeoutMs
         }
         existing.entry = entry
+        // 间隔也在这里更新：改完间隔如果只改了 entry，runtime 仍按旧节奏采
+        existing.intervalSec = Math.max(30, Number(entry.intervalSeconds) || (entry.kind === 'local'
+          ? intervalSec
+          : remoteIntervalSec))
         continue
       }
       runtimes.set(entry.name, makeRuntime(entry))
@@ -422,18 +428,27 @@ export async function apply(ctx, config) {
           : rec ? 'ok' : 'pending'
       return {
         name: entry.name,
+        label: entry.label || entry.name,
         kind: entry.kind,
         enabled: entry.enabled,
         status,
         failures,
         error: rt?.lastError || null,
-        interval_seconds: rt?.intervalSec || intervalSec,
+        // 间隔可能刚被改过，runtime 里是旧值；以 hosts.json 里的配置为准。
+        // 本机也允许覆盖：用户想让本机采稀一点时不必改全局配置。
+        interval_seconds: Math.max(30, Number(entry.intervalSeconds) || (entry.kind === 'local'
+          ? intervalSec
+          : remoteIntervalSec)),
         last_ok_at: rec?.ts_ms || null,
         metrics: rec ? {
           cpu_util: rec.cpu?.util ?? null,
           mem_used_pct: rec.mem?.used_pct ?? null,
           load1: rec.load?.load1 ?? null,
+          // GPU 列显示最忙那张卡的利用率，与趋势图口径一致；没有 GPU 时给 null，
+          // 面板显示「—」，与「0%」区分开。
+          gpu_util: maxGpuUtil(rec.gpu),
           gpu_count: (rec.gpu || []).length,
+          gpu_mem_pct: maxGpuMem(rec.gpu),
           disk_used_pct: maxDiskPct(rec.disks),
           ncpu: rec.ncpu,
         } : null,
@@ -533,7 +548,7 @@ export async function apply(ctx, config) {
         await new Promise((r) => setTimeout(r, windowSec * 1000))
       }
       const rec = await rt.sampler.sample({
-        host: rt.entry.name,
+        host: rt.entry.label || rt.entry.name,
         // PSS 需要 root 才读得到 smaps_rollup；非 root 时只能退化成 RSS，
         // 看板会按记录里的 source 字段如实标注口径。
         pss: Boolean(rt.caps?.can_pss) && live(config, 'enablePss', false),
@@ -601,7 +616,7 @@ export async function apply(ctx, config) {
           reason = `已达每日上限 ${limit} 次，仅记录不推送`
           pushResult = { status: 'skipped', reason }
         } else {
-          const text = A.renderMessage(firing, attrs, rt.entry.name)
+          const text = A.renderMessage(firing, attrs, rt.entry.label || rt.entry.name)
           pushResult = await pushMessage(text, rec)
           if (pushResult.status === 'sent' || pushResult.status === 'queued') {
             for (const a of firing) {
@@ -711,7 +726,7 @@ export async function apply(ctx, config) {
           thresholds,
           thresholds_initialized: thresholdsInitialized,
           adaptive_note: adaptiveNote,
-          host: rt.entry.name,
+          host: rt.entry.label || rt.entry.name,
           host_kind: rt.entry.kind,
           hosts: hostSummaryList(),
           interval_seconds: rt.intervalSec,
@@ -975,6 +990,86 @@ export async function apply(ctx, config) {
       },
     },
     {
+      /**
+       * 编辑主机。
+       *
+       * name 是目录名，首次添加后不再变；label 是面板显示名，可以随时改。
+       * 连接参数（地址/端口/用户/私钥/间隔）改了先测一次连接，通过才保存。
+       */
+      path: `${ROUTE_PREFIX}/hosts/update`,
+      async handler(req, res) {
+        if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
+        if (req.method !== 'POST') return json(res, 405, { error: 'method-not-allowed' })
+        const payload = await readJson(req)
+        if (payload === INVALID) return json(res, 400, { error: 'invalid-json' })
+
+        const name = String(payload?.name || '')
+        const entry = hostList.hosts.find((h) => h.name === name)
+        if (!entry) return json(res, 404, { error: '主机不存在' })
+
+        // 显示名：两种主机都能改，只影响面板，不动目录
+        if (payload?.label !== undefined) {
+          const label = String(payload.label || '').trim()
+          if (!HOST_LABEL_RE.test(label)) {
+            return json(res, 422, { error: '显示名不能含斜杠或换行，长度 1-32' })
+          }
+          entry.label = label
+        }
+
+        if (payload?.enabled !== undefined) entry.enabled = Boolean(payload.enabled)
+
+        if (payload?.intervalSeconds !== undefined) {
+          const iv = payload.intervalSeconds === null || payload.intervalSeconds === ''
+            ? null
+            : Number(payload.intervalSeconds)
+          if (iv !== null && (!Number.isFinite(iv) || iv < 30 || iv > 3600)) {
+            return json(res, 422, { error: '采集间隔必须在 30-3600 秒之间' })
+          }
+          entry.intervalSeconds = iv
+        }
+
+        // 连接参数只有 SSH 主机能改；改了必须先连得上
+        if (entry.kind === 'ssh' && payload?.ssh && typeof payload.ssh === 'object') {
+          const host = String(payload.ssh.host || '').trim()
+          if (!host || !/^[A-Za-z0-9._:-]+$/.test(host)) {
+            return json(res, 422, { error: '地址格式不对，只接受域名或 IP' })
+          }
+          const port = payload.ssh.port === undefined || payload.ssh.port === ''
+            ? 22
+            : Number(payload.ssh.port)
+          if (!Number.isInteger(port) || port < 1 || port > 65535) {
+            return json(res, 422, { error: '端口必须在 1-65535 之间' })
+          }
+          const user = String(payload.ssh.user || '').trim()
+          if (user && !/^[A-Za-z0-9._-]+$/.test(user)) {
+            return json(res, 422, { error: '用户名含非法字符' })
+          }
+          const keyPath = String(payload.ssh.keyPath || '').trim()
+          if (/[\n\r\0]/.test(keyPath)) {
+            return json(res, 422, { error: '私钥路径含非法字符' })
+          }
+          const next = { host, port, user, keyPath }
+          const changed = next.host !== entry.ssh.host || next.port !== entry.ssh.port
+            || next.user !== entry.ssh.user || next.keyPath !== entry.ssh.keyPath
+          if (changed) {
+            const test = await testSsh(entry.name, next, remoteTimeoutMs)
+            if (!test.ok) {
+              return json(res, 502, {
+                error: `连接失败：${test.detail}`,
+                hint: '改完连接参数必须先能连上，否则会每轮采集都失败',
+              })
+            }
+            entry.ssh = next
+          }
+        }
+
+        await saveHosts(dataDir, hostList.hosts)
+        syncRuntimes()
+        await A.appendLog(localDataDir, `${new Date().toISOString()}  HOST-UPDATE  ${name} label=${entry.label}`)
+        return json(res, 200, { updated: name, hosts: hostSummaryList() })
+      },
+    },
+    {
       // 删除主机：连同它的历史数据一起删，避免留下孤儿目录
       path: `${ROUTE_PREFIX}/hosts/remove`,
       async handler(req, res) {
@@ -1142,9 +1237,9 @@ export async function apply(ctx, config) {
           for (const h of v.hosts) {
             const m = h.metrics
             lines.push(m
-              ? `- ${h.name} (${h.kind}) ${h.status}: CPU ${m.cpu_util ?? '—'}%, `
+              ? `- ${h.label} (${h.kind}) ${h.status}: CPU ${m.cpu_util ?? '—'}%, GPU ${m.gpu_util ?? '—'}%, `
                 + `memory ${m.mem_used_pct ?? '—'}%, disk ${m.disk_used_pct ?? '—'}%`
-              : `- ${h.name} (${h.kind}) ${h.status}${h.error ? `: ${h.error}` : ''}`)
+              : `- ${h.label} (${h.kind}) ${h.status}${h.error ? `: ${h.error}` : ''}`)
           }
           return [{ type: 'text', text: lines.join('\n') }]
         }
@@ -1284,5 +1379,29 @@ function maxDiskPct(disks) {
   }
   let max = null
   for (const v of byDev.values()) if (max === null || v > max) max = v
+  return max
+}
+
+/** 主机总览的 GPU 利用率：多卡取最忙的那张，没有 GPU 返回 null。 */
+function maxGpuUtil(gpus) {
+  if (!Array.isArray(gpus) || gpus.length === 0) return null
+  let max = null
+  for (const g of gpus) {
+    const v = g?.util_pct
+    if (v === null || v === undefined || !Number.isFinite(Number(v))) continue
+    if (max === null || Number(v) > max) max = Number(v)
+  }
+  return max
+}
+
+/** 主机总览的 GPU 显存占用：多卡取最高，只用于悬停提示。 */
+function maxGpuMem(gpus) {
+  if (!Array.isArray(gpus) || gpus.length === 0) return null
+  let max = null
+  for (const g of gpus) {
+    const v = g?.mem_used_pct
+    if (v === null || v === undefined || !Number.isFinite(Number(v))) continue
+    if (max === null || Number(v) > max) max = Number(v)
+  }
   return max
 }

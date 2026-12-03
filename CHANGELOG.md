@@ -4,6 +4,32 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.1.1
+
+### Added
+
+- Edit a host from the overview table. The display name, sampling interval and
+  enable state can change for every host; connection settings can change for
+  SSH hosts, and are tested before saving.
+- GPU column in the host overview, showing the busiest card's utilisation.
+- GPU utilisation card in the overview, averaged across all cards.
+- Memory card states total and available, instead of the attribution basis.
+
+### Changed
+
+- A host now has a display name separate from its directory name. Renaming
+  changes what the dashboard and alerts call the host; the data directory and
+  the `name` field stay as they were when the host was added.
+- The overview network card is gone. Network metrics are still collected and
+  still charted.
+
+### Fixed
+
+- Clicking "Add host" while editing a host closed the form instead of opening
+  a blank one.
+- Host switcher buttons could break between the host name and the SSH tag.
+- Changing a host's interval reported the old value until the next restart.
+
 ## 0.1.0
 
 First release of this repository. It starts from `dsh-server-monitor` 0.0.6 and

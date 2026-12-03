@@ -14,6 +14,12 @@ export const HOSTS_VERSION = 1
 /** 主机名只允许字母数字和 - _ .，因为它会出现在目录名里。 */
 export const HOST_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
 
+/**
+ * 显示名允许更宽松的字符：中文、空格、括号都行，因为它只出现在面板上。
+ * 目录名（name）在首次添加时定下，之后改名只动 label，不动目录。
+ */
+export const HOST_LABEL_RE = /^[^\n\r\0/\\]{1,32}$/
+
 export function hostsPath(dataDir) {
   return join(dataDir, 'hosts.json')
 }
@@ -39,13 +45,19 @@ export async function loadHosts(dataDir, localName = 'local') {
   const out = []
   for (const h of list) {
     if (!h || !HOST_NAME_RE.test(String(h.name || ''))) continue
+    // label 是面板显示名，name 是目录名与内部标识。老数据没有 label 时用 name。
+    const label = typeof h.label === 'string' && HOST_LABEL_RE.test(h.label) ? h.label : h.name
     if (h.kind === 'local') {
-      out.push({ name: h.name, kind: 'local', enabled: h.enabled !== false, intervalSeconds: h.intervalSeconds ?? null })
+      out.push({
+        name: h.name, label, kind: 'local',
+        enabled: h.enabled !== false, intervalSeconds: h.intervalSeconds ?? null,
+      })
       continue
     }
     if (h.kind !== 'ssh' || !h.ssh?.host) continue
     out.push({
       name: h.name,
+      label,
       kind: 'ssh',
       enabled: h.enabled !== false,
       intervalSeconds: h.intervalSeconds ?? null,
@@ -58,7 +70,7 @@ export async function loadHosts(dataDir, localName = 'local') {
     })
   }
   if (!out.some((h) => h.kind === 'local')) {
-    out.unshift({ name: localName, kind: 'local', enabled: true, intervalSeconds: null })
+    out.unshift({ name: localName, label: localName, kind: 'local', enabled: true, intervalSeconds: null })
   }
   return { version: HOSTS_VERSION, hosts: out }
 }
@@ -109,10 +121,15 @@ export function validateHost(input, existingNames) {
   if (interval !== null && (!Number.isFinite(interval) || interval < 30 || interval > 3600)) {
     return { ok: false, error: '采集间隔必须在 30-3600 秒之间' }
   }
+  const label = String(input?.label || '').trim() || name
+  if (!HOST_LABEL_RE.test(label)) {
+    return { ok: false, error: '显示名不能含斜杠或换行，长度 1-32' }
+  }
   return {
     ok: true,
     host: {
       name,
+      label,
       kind: 'ssh',
       enabled: true,
       intervalSeconds: interval,
