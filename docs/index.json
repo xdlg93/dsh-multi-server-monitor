@@ -58,7 +58,7 @@
       "versions": [
         {
           "version": "0.1.0",
-          "publishTimestamp": 1796268653,
+          "publishTimestamp": 1796268662,
           "source": {
             "type": "git",
             "url": "https://github.com/xdlg93/dsh-multi-server-monitor",
