@@ -302,3 +302,32 @@ test('GPU 段混入 nvidia-smi 报错时不产生假 GPU', () => {
   assert.deepEqual(gpu.gpus, [], '报错文本不能被当成 GPU 行')
   assert.deepEqual(gpu.procs, [])
 })
+
+test('总览表与概览卡的磁盘口径必须一致', async () => {
+  // 实际故障：总览表显示 60.45%（最满单盘），概览卡显示 6.23%（按块设备去重后的合计），
+  // 用户会以为其中一处算错了。现在两处都用合计口径。
+  const { readFile } = await import('node:fs/promises')
+  const { fileURLToPath } = await import('node:url')
+  const { dirname, join } = await import('node:path')
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const src = await readFile(join(root, 'index.js'), 'utf8')
+  const fn = new Function(src.match(/function aggregateDiskPct[\s\S]*?\n}/)[0] + '; return aggregateDiskPct')()
+
+  const disks = [
+    // 同一块盘挂了三个点：不去重会算三遍
+    { mount: '/', block_dev: 'nvme0n1', total_bytes: 1800 * 2 ** 30, used_bytes: 685 * 2 ** 30, used_pct: 41.05 },
+    { mount: '/tmp', block_dev: 'nvme0n1', total_bytes: 1800 * 2 ** 30, used_bytes: 685 * 2 ** 30, used_pct: 41.05 },
+    { mount: '/var/tmp', block_dev: 'nvme0n1', total_bytes: 1800 * 2 ** 30, used_bytes: 685 * 2 ** 30, used_pct: 41.05 },
+    // 一块几乎空的盘，容量很大，会把合计拉低
+    { mount: '/mnt/big', block_dev: 'sda', total_bytes: 14784 * 2 ** 30, used_bytes: 0, used_pct: 0 },
+    { mount: '/mnt/full', block_dev: 'sdb', total_bytes: 100 * 2 ** 30, used_bytes: 95 * 2 ** 30, used_pct: 95 },
+  ]
+  const pct = fn(disks)
+  // 去重后：nvme0n1 685/1800 + sda 0/14784 + sdb 95/100 = 780/16684 ≈ 4.68%
+  assert.ok(pct > 4 && pct < 5, `合计应在 4-5% 之间，实际 ${pct}`)
+  assert.ok(pct < 95, '合计不能被单盘最大值顶替')
+
+  const client = await readFile(join(root, 'client.js'), 'utf8')
+  assert.ok(/disk_used_pct/.test(client), '总览表要读合计口径字段')
+  assert.ok(/disk_worst_pct/.test(client), '最满单盘放到悬停提示里')
+})

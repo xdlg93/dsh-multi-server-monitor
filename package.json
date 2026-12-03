@@ -1,6 +1,6 @@
 {
   "name": "dsh-multi-server-monitor",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Monitors the Linux servers your DSH can reach, local and over SSH: CPU, memory, GPU, disk and network, with threshold alerts that name the service or container responsible",
   "type": "module",
   "main": "index.js",

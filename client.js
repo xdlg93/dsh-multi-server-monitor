@@ -26,6 +26,7 @@ window.__ModuleLoader__.load({
       hostUpdated: '已保存',
       hostInterval: '采集间隔（秒）',
       edit: '编辑',
+      actions: '操作',
       hostAdd: '＋ 添加主机',
       hostOverview: '主机总览',
       hostName: '主机',
@@ -40,7 +41,9 @@ window.__ModuleLoader__.load({
       hostTestOk: '连接成功',
       hostAdded: '已添加',
       hostHint: '目标机需要开启 SSH 并已配置免密登录（ssh-copy-id）。插件不在目标机上安装任何东西，只用 sh 和 awk 读 /proc。',
-      hostRemoveConfirm: '删除主机 {name} 及其历史数据？此操作不可恢复。',
+      hostRemoveTitle: '确认删除 {name}？',
+      hostRemoveDetail: '将同时删除这台主机的全部历史数据：采集记录、告警事件快照、告警状态与推送记录。此操作不可恢复。',
+      hostRemoveConfirmBtn: '确认删除',
       statusOk: '正常',
       statusDown: '失联',
       statusPending: '等待首次采集',
@@ -63,6 +66,9 @@ window.__ModuleLoader__.load({
       gpu: 'GPU',
       util: '利用率',
       memTotal: '总量',
+      swapLabel: 'Swap',
+      memAttrHint: '进程合计口径',
+      ofHost: '占整机',
       gpuNone: '无可用 GPU',
       cards: '卡',
       disk: '磁盘',
@@ -153,6 +159,7 @@ window.__ModuleLoader__.load({
       hostUpdated: 'Saved',
       hostInterval: 'Interval (seconds)',
       edit: 'Edit',
+      actions: 'Actions',
       hostAdd: '+ Add host',
       hostOverview: 'Hosts',
       hostName: 'Host',
@@ -167,7 +174,9 @@ window.__ModuleLoader__.load({
       hostTestOk: 'Connected',
       hostAdded: 'Added',
       hostHint: 'The target needs SSH enabled and key-based login (ssh-copy-id). Nothing is installed there; the probe only uses sh and awk to read /proc.',
-      hostRemoveConfirm: 'Delete host {name} and its history? This cannot be undone.',
+      hostRemoveTitle: 'Delete {name}?',
+      hostRemoveDetail: 'This removes every record for this host: samples, incident snapshots, alert state and push history. It cannot be undone.',
+      hostRemoveConfirmBtn: 'Delete',
       statusOk: 'OK',
       statusDown: 'Unreachable',
       statusPending: 'Awaiting first sample',
@@ -189,6 +198,9 @@ window.__ModuleLoader__.load({
       gpu: 'GPU',
       util: 'util',
       memTotal: 'total',
+      swapLabel: 'Swap',
+      memAttrHint: 'By process attribution',
+      ofHost: 'of host',
       gpuNone: 'No usable GPU',
       cards: 'card(s)',
       disk: 'Disks',
@@ -355,6 +367,8 @@ window.__ModuleLoader__.load({
       th: {
         textAlign: 'left', padding: '6px 8px', opacity: 0.6, fontWeight: 500,
         borderBottom: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,.25))',
+        // 表头不能换行：「最后采集」在手机窄屏上会被拆成两行，表头跟着变高
+        whiteSpace: 'nowrap',
       },
       td: { padding: '6px 8px', borderBottom: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,.12))' },
       btn: {
@@ -396,8 +410,8 @@ window.__ModuleLoader__.load({
       return d === 0 ? String(Math.round(n)) : n.toFixed(d)
     }
 
-    function Card({ label, value, unit, detail, pct, tone, sub }) {
-      return h('div', { style: S.card },
+    function Card({ label, value, unit, detail, pct, tone, sub, title }) {
+      return h('div', { style: S.card, title: title || undefined },
         h('div', { style: S.cardLabel }, label),
         h('div', { style: S.big }, value,
           unit ? h('span', { style: { fontSize: '13px', opacity: 0.6 } }, ` ${unit}`) : null),
@@ -514,7 +528,7 @@ window.__ModuleLoader__.load({
             },
             onClick: (e) => { e.stopPropagation(); toggle() },
             title: open ? t('collapse') : t('expand'),
-          }, open ? '▾ ' + t('collapse') : '▸ ' + t('expand')),
+          }, open ? '● ' + t('collapse') : '○ ' + t('expand')),
         ),
         extra ? h('div', { style: { ...S.small, marginTop: '-6px' } }, extra) : null,
         open ? children : null,
@@ -586,7 +600,8 @@ window.__ModuleLoader__.load({
         // 第一组之前不加线，之后每组前加一条
         if (i > 0) children.push(h('div', { key: `hr-${label}`, style: S.divider }))
         children.push(h('div', { key: label, style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
-          h('div', { style: S.subTitle }, t(label)),
+          // 小标题写明占比口径：分母是整机总量，不是表内各项之和
+          h('div', { style: S.subTitle }, `${t(label)} · ${t('ofHost')}`),
           // 表格包滚动容器：窄屏时横向滚动，不撑破卡片
           h('div', { style: S.tableWrap }, h(UnitTable, { rows, valueFn, valueOf, total, t })),
         ))
@@ -1010,7 +1025,7 @@ window.__ModuleLoader__.load({
     }
 
     /** 一屏看全部主机。点一行即切换过去。 */
-    function HostOverview({ hosts, current, onSelect, onManage, onEdit, t }) {
+    function HostOverview({ hosts, current, onSelect, onManage, onEdit, pendingRemove, onConfirmRemove, onCancelRemove, t }) {
       const rows = hosts || []
       return h(CollapsiblePanel, { id: 'hosts', title: t('hostOverview'), t },
         h('div', { style: S.tableWrap }, h('table', { style: S.table },
@@ -1022,7 +1037,7 @@ window.__ModuleLoader__.load({
             h('th', { style: { ...S.th, textAlign: 'right' } }, t('mem')),
             h('th', { style: { ...S.th, textAlign: 'right' } }, t('disk')),
             h('th', { style: { ...S.th, textAlign: 'right' } }, t('hostLastSeen')),
-            h('th', { style: S.th }, ''),
+            h('th', { style: { ...S.th, textAlign: 'center', width: '120px' } }, t('actions')),
           )),
           h('tbody', null, rows.map((host) => {
             const st = STATUS_STYLE[host.status] || STATUS_STYLE.pending
@@ -1033,29 +1048,45 @@ window.__ModuleLoader__.load({
               style: { cursor: 'pointer', background: host.name === current ? 'var(--dsw-alias-bg-subtle, #f8fafc)' : undefined },
               onClick: () => onSelect(host.name),
             },
-              h('td', { style: S.td },
+              h('td', { style: { ...S.td, whiteSpace: 'nowrap' } },
                 (host.label || host.name) + (host.kind === 'ssh' ? ' · SSH' : ' · 本机')),
-              h('td', { style: S.td },
+              h('td', { style: { ...S.td, whiteSpace: 'nowrap' } },
                 h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } },
-                  h('span', { style: { width: '8px', height: '8px', borderRadius: '50%', background: st.dot } }),
+                  h('span', {
+                    style: {
+                      width: '8px', height: '8px', minWidth: '8px', minHeight: '8px',
+                      borderRadius: '50%', background: st.dot,
+                      // 不加 flexShrink 时，窄屏的 flex 容器会把它压成椭圆
+                      flexShrink: 0, display: 'inline-block',
+                    },
+                  }),
                   t(st.label),
                   host.status === 'down' && host.error
                     ? h('span', { style: S.small, title: host.error }, ` · ${String(host.error).slice(0, 40)}`)
                     : null,
                 )),
-              h('td', { style: { ...S.td, textAlign: 'right' } }, m.cpu_util === null || m.cpu_util === undefined ? '—' : `${fmt(m.cpu_util, 1)}%`),
+              h('td', { style: { ...S.td, textAlign: 'right', whiteSpace: 'nowrap' } }, m.cpu_util === null || m.cpu_util === undefined ? '—' : `${fmt(m.cpu_util, 1)}%`),
               // GPU 列只显示利用率；悬停给卡数与显存，避免再加一列把表挤爆
               h('td', {
-                style: { ...S.td, textAlign: 'right' },
+                style: { ...S.td, textAlign: 'right', whiteSpace: 'nowrap' },
                 title: m.gpu_count
                   ? `${m.gpu_count} 卡 · 显存 ${m.gpu_mem_pct === null || m.gpu_mem_pct === undefined ? '—' : fmt(m.gpu_mem_pct, 1) + '%'}`
                   : '无可用 GPU',
               }, m.gpu_util === null || m.gpu_util === undefined ? '—' : `${fmt(m.gpu_util, 0)}%`),
-              h('td', { style: { ...S.td, textAlign: 'right' } }, m.mem_used_pct === null || m.mem_used_pct === undefined ? '—' : `${fmt(m.mem_used_pct, 1)}%`),
-              h('td', { style: { ...S.td, textAlign: 'right' } }, m.disk_used_pct === null || m.disk_used_pct === undefined ? '—' : `${fmt(m.disk_used_pct, 1)}%`),
-              h('td', { style: { ...S.td, textAlign: 'right' } }, age === null ? '—' : age <= 0 ? t('justNow') : `${age} ${t('minutesAgo')}`),
-              h('td', { style: S.td },
-                h('span', { style: { display: 'inline-flex', gap: '4px' } },
+              h('td', { style: { ...S.td, textAlign: 'right', whiteSpace: 'nowrap' } }, m.mem_used_pct === null || m.mem_used_pct === undefined ? '—' : `${fmt(m.mem_used_pct, 1)}%`),
+              // 磁盘用与实时概览卡相同的合计口径；最满的单盘放进悬停提示，
+              // 避免两处数字对不上（曾出现总览 60%、概览 6%）
+              h('td', {
+                style: { ...S.td, textAlign: 'right', whiteSpace: 'nowrap' },
+                title: m.disk_worst_pct === null || m.disk_worst_pct === undefined
+                  ? ''
+                  : `最满单盘 ${fmt(m.disk_worst_pct, 1)}%`,
+              }, m.disk_used_pct === null || m.disk_used_pct === undefined ? '—' : `${fmt(m.disk_used_pct, 1)}%`),
+              // 「最后采集」必须一行：窄屏时 "12" 和 "分钟前" 会被拆成两行
+              h('td', { style: { ...S.td, textAlign: 'right', whiteSpace: 'nowrap' } },
+                age === null ? '—' : age <= 0 ? t('justNow') : `${age} ${t('minutesAgo')}`),
+              h('td', { style: { ...S.td, textAlign: 'center', whiteSpace: 'nowrap' } },
+                h('span', { style: { display: 'inline-flex', gap: '4px', justifyContent: 'center' } },
                   h('button', {
                     style: { ...S.btn, padding: '2px 8px', fontSize: '12px' },
                     onClick: (e) => { e.stopPropagation(); onEdit(host) },
@@ -1070,6 +1101,14 @@ window.__ModuleLoader__.load({
             )
           })),
         )),
+        pendingRemove
+          ? h(RemoveConfirm, {
+            host: pendingRemove,
+            onCancel: onCancelRemove,
+            onConfirm: () => onConfirmRemove(pendingRemove.name),
+            t,
+          })
+          : null,
       )
     }
 
@@ -1155,7 +1194,6 @@ window.__ModuleLoader__.load({
         h('div', { style: S.panelHeader },
           h('div', { style: S.sectionTitle },
             isEdit ? `${t('hostEdit')}：${editing.label || editing.name}` : t('hostAdd')),
-          h('button', { style: S.btn, marginLeft: 'auto', onClick: onClose }, t('cancel')),
         ),
         h('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap' } },
           // 添加时填主机名（决定目录名）；编辑时只能改显示名，目录名保持不动
@@ -1212,17 +1250,43 @@ window.__ModuleLoader__.load({
               setSaving(false)
             },
           }, saving ? t('saving') : t('save')),
+          // 取消放在保存之后：主操作在左，次要操作在右
+          h('button', { style: S.btn, onClick: onClose }, t('cancel')),
         ),
         msg ? h('div', { style: msg.ok ? S.ok : S.notice }, msg.text) : null,
         h('div', { style: S.small }, t('hostHint')),
       )
     }
 
+    /**
+     * 删除确认条。
+     *
+     * 不用 window.confirm：它在手机浏览器上样式不可控、容易被当成广告拦掉，
+     * 而且只能放一行字，说不清「会删掉什么」。这里在表格下方展开一条确认，
+     * 把要删的数据目录和记录数写清楚，再让用户点「确认删除」。
+     */
+    function RemoveConfirm({ host, onCancel, onConfirm, t }) {
+      return h('div', {
+        style: {
+          display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center',
+          marginTop: '8px', padding: '8px 10px', borderRadius: '6px',
+          border: '1px solid #d64545', background: 'rgba(214,69,69,.08)',
+        },
+      },
+        h('div', { style: { flex: '1 1 260px', fontSize: '12px', lineHeight: 1.5 } },
+          h('strong', null, t('hostRemoveTitle', { name: host.label || host.name })),
+          h('div', { style: S.small }, t('hostRemoveDetail'))),
+        h('button', {
+          style: { ...S.btn, borderColor: '#d64545', color: '#d64545', fontWeight: 600 },
+          onClick: onConfirm,
+        }, t('hostRemoveConfirmBtn')),
+        h('button', { style: S.btn, onClick: onCancel }, t('cancel')),
+      )
+    }
+
     /** 删除主机：远程主机连同历史数据一起删，本机不可删。 */
     async function onRemoveHost(name, t, bump) {
       if (!name) return
-      // 删除是不可逆的，先确认一次
-      if (typeof window !== 'undefined' && !window.confirm(t('hostRemoveConfirm', { name }))) return
       try {
         const r = await fetch(API + '/hosts/remove', {
           method: 'POST',
@@ -1247,6 +1311,7 @@ window.__ModuleLoader__.load({
       const [hosts, setHosts] = React.useState([])
       const [showForm, setShowForm] = React.useState(false)
       const [editing, setEditing] = React.useState(null)
+      const [pendingRemove, setPendingRemove] = React.useState(null)
 
       React.useEffect(() => {
         let alive = true
@@ -1326,6 +1391,14 @@ window.__ModuleLoader__.load({
       // 进程级内存口径：PSS 需要 root，非 root 一律是 RSS，
       // 而 RSS 会把共享内存重复计数（vLLM 4 个 worker 各显示 105 GB）。
       // 界面上如实标出来，避免用户拿它去对比物理内存。
+      // 内存：按 unit 归因后的合计，与「内存占用 TOP」表同一口径。
+      // TOP 表只展示前 20 个 unit，合计要基于全部 unit，所以用属性总量而不是表内求和。
+      const memAttrBytes = (rec.attr?.mem_units || [])
+        .reduce((sum, u) => sum + (Number(u.mem_bytes) || 0), 0)
+      const memUsedPct = (Number(mem.total) || 0) > 0
+        ? Math.round(memAttrBytes * 10000 / mem.total) / 100
+        : (mem.used_pct ?? null)
+
       // GPU 概览卡：全部卡合计。
       // 利用率按卡数取平均（每张卡各自 0-100%，加起来没有意义）；
       // 显存按「已用总量 / 总量」算，而不是把百分比相加。
@@ -1411,7 +1484,14 @@ window.__ModuleLoader__.load({
             hosts,
             current: host || rec.host,
             onSelect: selectHost,
-            onManage: (name) => onRemoveHost(name, t, setTick),
+            // 点删除只进入待确认状态，确认后才真正删除
+            onManage: (name) => setPendingRemove(hosts.find((h) => h.name === name) || null),
+            pendingRemove,
+            onCancelRemove: () => setPendingRemove(null),
+            onConfirmRemove: (name) => {
+              setPendingRemove(null)
+              onRemoveHost(name, t, setTick)
+            },
             onEdit: (host) => { setEditing(host); setShowForm(true) },
             t,
           })
@@ -1439,12 +1519,16 @@ window.__ModuleLoader__.load({
                 ? `${gpus.length} ${t('cards')} · ${t('mem')} ${fmt(gpuMemUsed / 1024, 0)}/${fmt(gpuMemTotal / 1024, 0)} GiB`
                 : t('gpuNone'),
             }),
+            // 内存卡用 (MemTotal - MemAvailable) / MemTotal，与告警判定、趋势图同一口径。
+            // 进程归因合计放在悬停提示里：它包含可回收的 page cache 之外的部分，
+            // 通常比卡片高出一截，需要看「谁占的」时再对照。
             h(Card, {
               label: t('mem'), value: fmt(mem.used_pct, 1), unit: '%', pct: mem.used_pct,
               detail: `${t('memTotal')} ${fmt((mem.total || 0) / 2 ** 30, 0)} GiB`
                 + ` · ${t('avail')} ${fmt((mem.avail || 0) / 2 ** 30, 0)} GiB`
                 + (mem.swap_used_pct !== null && mem.swap_used_pct !== undefined
-                  ? ` · ${t('swap')} ${fmt(mem.swap_used_pct, 0)}%` : ''),
+                  ? ` · ${t('swapLabel')} ${fmt(mem.swap_used_pct, 0)}%` : ''),
+              title: `${t('memAttrHint')} ${fmt(memUsedPct, 1)}%（${fmt(memAttrBytes / 2 ** 30, 1)} GiB）`,
             }),
             h(DiskCard, { disks: rec.disks || [], t }),
           ),

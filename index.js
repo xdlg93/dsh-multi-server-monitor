@@ -431,6 +431,9 @@ export async function apply(ctx, config) {
         label: entry.label || entry.name,
         kind: entry.kind,
         enabled: entry.enabled,
+        // 连接参数要回传给看板：编辑表单靠它预填。
+        // 这里只有地址、端口、用户名和私钥路径，没有密码或私钥内容。
+        ssh: entry.kind === 'ssh' ? { ...entry.ssh } : null,
         status,
         failures,
         error: rt?.lastError || null,
@@ -449,7 +452,10 @@ export async function apply(ctx, config) {
           gpu_util: maxGpuUtil(rec.gpu),
           gpu_count: (rec.gpu || []).length,
           gpu_mem_pct: maxGpuMem(rec.gpu),
-          disk_used_pct: maxDiskPct(rec.disks),
+          // 磁盘与实时概览卡用同一口径：按块设备去重后的合计，
+          // 而不是单盘最大值。两处数字不一致会让人以为哪边算错了。
+          disk_used_pct: aggregateDiskPct(rec.disks),
+          disk_worst_pct: maxDiskPct(rec.disks),
           ncpu: rec.ncpu,
         } : null,
       }
@@ -1404,4 +1410,32 @@ function maxGpuMem(gpus) {
     if (max === null || Number(v) > max) max = Number(v)
   }
   return max
+}
+
+/**
+ * 磁盘合计口径：按块设备去重后，已用 / 总容量。
+ *
+ * 必须按块设备去重：/、/tmp、/var/tmp 往往是同一个分区（/dev/nvme0n1p2），
+ * 直接求和会把同一块盘算好几遍。同一块盘有多个挂载点时保留路径最短的那个。
+ *
+ * 看板实时概览卡的 DiskCard 用同一套算法；两处口径必须一致，
+ * 否则总览表显示 60%、概览卡显示 6%，用户会以为其中一处算错了。
+ */
+function aggregateDiskPct(disks) {
+  if (!Array.isArray(disks) || disks.length === 0) return null
+  const byDev = new Map()
+  for (const d of disks) {
+    if (!d || d.used_pct === null || d.used_pct === undefined) continue
+    const key = d.block_dev || d.dev || d.mount
+    const prev = byDev.get(key)
+    if (!prev || String(d.mount).length < String(prev.mount).length) byDev.set(key, d)
+  }
+  let total = 0
+  let used = 0
+  for (const d of byDev.values()) {
+    total += Number(d.total_bytes) || 0
+    used += Number(d.used_bytes) || 0
+  }
+  if (total <= 0) return null
+  return Math.round((used / total) * 10000) / 100
 }

@@ -4,6 +4,34 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.1.2
+
+### Added
+
+- Deleting a host asks for confirmation in the panel, listing what goes with it:
+  samples, incident snapshots, alert state and push history. The previous
+  `window.confirm` was easy for mobile browsers to swallow and could not say
+  what would be lost.
+
+### Changed
+
+- Memory card uses `MemTotal - MemAvailable`, the same figure as alert
+  thresholds and the trend chart. The process attribution total moved to the
+  hover text.
+- The "Memory usage TOP" headings now say "of host", so the denominator is
+  explicit: the whole machine, not the sum of the rows.
+- Swap and inode labels dropped the redundant word "usage".
+
+### Fixed
+
+- The edit form showed default values instead of the host's real connection
+  settings, because the host list never returned them.
+- The Cancel button sat in the form header; it now follows Save.
+- Table headers wrapped on narrow screens, so "Last sample" became two lines.
+- Status dots were squashed into ellipses inside the narrow flex cell.
+- "Last sample" values wrapped between the number and the unit.
+- The actions column is centred, matching its buttons.
+
 ## 0.1.1
 
 ### Added
