@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dsh-multi-server-monitor</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    max-width: 44rem; margin: 4rem auto; padding: 0 1.25rem;
+    font: 16px/1.65 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans CJK SC", sans-serif;
+  }
+  h1 { font-size: 1.6rem; margin-bottom: .25rem; }
+  .sub { color: #6b7280; margin-top: 0; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
+  pre { background: #f4f4f5; padding: .9rem 1rem; border-radius: 6px; overflow-x: auto; }
+  @media (prefers-color-scheme: dark) { pre { background: #27272a; } }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { text-align: left; padding: .4rem .6rem; border-bottom: 1px solid #e4e4e7; }
+  th { font-weight: 600; }
+  .muted { color: #6b7280; font-size: .9rem; }
+</style>
+</head>
+<body>
+<h1>dsh-multi-server-monitor</h1>
+<p class="sub">本机与远程 Linux 主机的 CPU、内存、GPU、磁盘、网络监控，超阈值时归因到具体服务或容器并推送告警。</p>
+
+<h2>安装</h2>
+<pre>dsh plugin --profile web install dsh-multi-server-monitor</pre>
+<p class="muted">也可以在 DSH 的插件市场里搜索 <code>dsh-multi-server-monitor</code>。</p>
+
+<h2>远程主机</h2>
+<p>目标机只需要 SSH 免密登录和 <code>sh</code>、<code>awk</code>、<code>df</code>，不安装任何东西。在看板里「添加主机」填写地址、端口、用户名和私钥路径，先「测试连接」再保存。</p>
+
+<h2>与原插件的关系</h2>
+<p>本插件与 <code>dsh-server-monitor</code> 的包名、patch 条目 id、locale 命名空间、路由前缀、数据目录、侧边栏 key 和工具名全部不同，<strong>可以同时安装</strong>，互不干扰。</p>
+
+<h2>版本</h2>
+<table>
+<thead><tr><th>版本</th><th>说明</th></tr></thead>
+<tbody>
+<tr><td><a href="https://github.com/xdlg93/dsh-multi-server-monitor/releases/tag/v0.1.0">0.1.0</a></td><td>首个版本：Host 抽象、SSH 远程采集、按主机隔离的告警与额度、看板主机切换</td></tr>
+</tbody>
+</table>
+
+<h2>链接</h2>
+<ul>
+  <li><a href="index.json">市场索引 index.json</a></li>
+  <li><a href="https://github.com/xdlg93/dsh-multi-server-monitor">GitHub 仓库</a></li>
+  <li><a href="RELEASING.md">发版手册</a></li>
+</ul>
+</body>
+</html>

@@ -1,0 +1,76 @@
+{
+  "format": 1,
+  "title": {
+    "en": "DSH server monitor",
+    "zh": "DSH 服务器监控"
+  },
+  "description": {
+    "en": "Monitor the Linux machines your DSH can reach, local and over SSH, and get told which service caused the spike.",
+    "zh": "监控 DSH 能访问的 Linux 主机，本机与远程 SSH 均可；超阈值时告诉你是哪个服务导致的。"
+  },
+  "metadata": {
+    "keywords": [
+      "dsh",
+      "dsh-plugin",
+      "monitoring",
+      "server",
+      "cpu",
+      "gpu",
+      "alert",
+      "ssh",
+      "multi-host"
+    ]
+  },
+  "plugins": [
+    {
+      "name": "dsh-multi-server-monitor",
+      "title": {
+        "en": "Server monitor",
+        "zh": "服务器监控"
+      },
+      "description": {
+        "en": "Monitors CPU, memory, GPU, disk and network on the machine DSH runs on and on any Linux host it can reach over SSH. When a threshold is breached it names the container, systemd service or process responsible and pushes an alert through DSH-IM. Remote hosts need only SSH key login; nothing is installed on them.",
+        "zh": "监控 DSH 所在机器，以及任何可通过 SSH 访问的 Linux 主机的 CPU、内存、GPU、磁盘与网络。超阈值时自动定位到具体的容器、systemd 服务或进程，并通过 DSH-IM 推送告警。远程主机只需 SSH 免密登录，不安装任何东西。"
+      },
+      "icon": "icons/dsh-multi-server-monitor.png",
+      "author": "xdlg93",
+      "homepage": "https://github.com/xdlg93/dsh-multi-server-monitor#readme",
+      "repository": {
+        "url": "https://github.com/xdlg93/dsh-multi-server-monitor"
+      },
+      "metadata": {
+        "keywords": [
+          "deepseek-harness",
+          "dsh",
+          "dsh-plugin",
+          "monitoring",
+          "server-monitoring",
+          "observability",
+          "cpu",
+          "memory",
+          "gpu",
+          "disk",
+          "network",
+          "alerting",
+          "cgroup"
+        ]
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1796268653,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xdlg93/dsh-multi-server-monitor",
+            "commit": "851c9e4b41b5a81cc9fa129bdee0cabf5caeae72"
+          },
+          "engines": {
+            "dsh": "^0.2.3-alpha.2"
+          },
+          "tgz": "https://xdlg93.github.io/dsh-multi-server-monitor/pkg/dsh-multi-server-monitor-0.1.0.tgz",
+          "tgzSha256": "1ecebe78f109ce8d0f527e50ad069c0ac4b347ceb004d730303cdc1e96235c67"
+        }
+      ]
+    }
+  ]
+}
