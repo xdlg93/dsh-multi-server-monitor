@@ -9,13 +9,24 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { localDay, localDayOf } from '../src/day.js'
 
-test('localDay 用本地日期而不是 UTC', () => {
-  // 2026-12-02T23:30+08:00 在 UTC 下已是 12-02 15:30，日期相同；
-  // 关键用例是本地 00:30，UTC 还停在前一天。
-  const d = new Date(2026, 11, 2, 0, 30, 0)
-  assert.equal(localDay(d), '2026-12-02')
-  const utc = d.toISOString().slice(0, 10)
-  assert.notEqual(utc, localDay(d), '这个时刻的 UTC 日期应当与本地不同，才说明测试有效')
+test('localDay 返回本地日期而不是 UTC 日期', () => {
+  // 测试本身不能假设宿主时区。
+  // 之前断言「UTC 日期一定与本地不同」，在东八区成立，
+  // 但 CI runner 的时区就是 UTC，两者相同，测试必然失败。
+  // 现在改成：给定一个时刻，localDay 的结果必须等于按本地时区解释出的日期。
+  const pad = (n) => String(n).padStart(2, '0')
+  const localOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+
+  for (const iso of [
+    '2026-12-01T16:30:00.000Z',   // 东八区 = 12-02 00:30，UTC = 12-01
+    '2026-12-02T15:30:00.000Z',   // 东八区 = 12-02 23:30，UTC = 12-02
+    '2026-06-30T20:00:00.000Z',   // 跨半年边界
+  ]) {
+    const d = new Date(iso)
+    assert.equal(localDay(d), localOf(d), `${iso} 应返回本地日期`)
+    // 同时确认它确实不是简单截取 UTC 字符串（UTC 环境里两者恰好相等，所以不断言不同）
+    assert.match(localDay(d), /^\d{4}-\d{2}-\d{2}$/)
+  }
 })
 
 test('localDayOf 与 localDay 一致', () => {

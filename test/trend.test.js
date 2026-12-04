@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 import { buildTrend, RANGES, METRICS } from '../src/trend.js'
+import { localDay } from '../src/day.js'
 
 /** 造一个临时数据目录，写入若干条记录。 */
 async function makeDataDir(records) {
@@ -16,7 +17,8 @@ async function makeDataDir(records) {
   await mkdir(join(dir, 'metrics'), { recursive: true })
   const byDay = new Map()
   for (const r of records) {
-    const day = new Date(r.ts_ms).toISOString().slice(0, 10)
+    // 与采集器同口径：文件名用本地日期
+    const day = localDay(new Date(r.ts_ms))
     if (!byDay.has(day)) byDay.set(day, [])
     byDay.get(day).push(r)
   }
@@ -187,7 +189,7 @@ test('坏行被跳过而不是让整个查询失败', async () => {
   const now = Date.UTC(2026, 11, 2, 12, 0, 0)
   const dir = await mkdtemp(join(tmpdir(), 'trend-bad-'))
   await mkdir(join(dir, 'metrics'), { recursive: true })
-  const day = new Date(now).toISOString().slice(0, 10)
+  const day = localDay(new Date(now))
   const good = JSON.stringify(rec(now - 60000, 10, 20))
   await writeFile(
     join(dir, 'metrics', `metrics-${day}.jsonl`),

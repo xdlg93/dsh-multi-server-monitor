@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { localDay } from '../src/day.js'
 
 import {
   percentile, summarize, recommend, computeBaseline, RULES, maxSamplingGap,
@@ -140,7 +141,8 @@ async function makeDir(records) {
   await mkdir(join(dir, 'metrics'), { recursive: true })
   const byDay = new Map()
   for (const r of records) {
-    const day = new Date(r.ts_ms).toISOString().slice(0, 10)
+    // 文件名必须用本地日期，与采集器一致；用 UTC 日期在东八区会挑不到文件
+    const day = localDay(new Date(r.ts_ms))
     if (!byDay.has(day)) byDay.set(day, [])
     byDay.get(day).push(r)
   }
@@ -233,7 +235,7 @@ test('坏行被跳过', async () => {
   const now = Date.UTC(2026, 11, 2, 12, 0, 0)
   const dir = await mkdtemp(join(tmpdir(), 'baseline-bad-'))
   await mkdir(join(dir, 'metrics'), { recursive: true })
-  const day = new Date(now).toISOString().slice(0, 10)
+  const day = localDay(new Date(now))
   await writeFile(
     join(dir, 'metrics', `metrics-${day}.jsonl`),
     `{bad json}\n${JSON.stringify(rec(now - 60000, 10, 20))}\n\n`,
