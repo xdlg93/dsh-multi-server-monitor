@@ -4,6 +4,29 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.1.3
+
+### Added
+
+- The baseline card offers "Collect" while still collecting, whenever the
+  sampling window has closed but coverage is too low. Previously the card said
+  "consider collecting again" with no button to press, and stayed there.
+- On start, the plugin checks the gaps between recorded samples. A gap longer
+  than three hours means sampling was interrupted, and the baseline window
+  restarts from now. An interruption under three hours keeps coverage above
+  87%, so restarting would only throw away collected data.
+
+### Changed
+
+- The "updated at" line shows local time. It used to print the UTC part of the
+  record timestamp, so it read eight hours behind in UTC+8.
+
+### Fixed
+
+- Tests that read real `/proc` and `nvidia-smi` are replaced with fixed
+  samples. They passed on a machine with GPUs and failed on CI runners without
+  them.
+
 ## 0.1.2
 
 ### Added

@@ -410,6 +410,15 @@ window.__ModuleLoader__.load({
       return d === 0 ? String(Math.round(n)) : n.toFixed(d)
     }
 
+    /** 毫秒时间戳 → 本地「MM-DD HH:mm:ss」，不标时区。 */
+    function fmtLocalTime(ms) {
+      if (!Number.isFinite(Number(ms))) return '—'
+      const d = new Date(Number(ms))
+      const p = (n) => String(n).padStart(2, '0')
+      return `${p(d.getMonth() + 1)}-${p(d.getDate())} `
+        + `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+    }
+
     function Card({ label, value, unit, detail, pct, tone, sub, title }) {
       return h('div', { style: S.card, title: title || undefined },
         h('div', { style: S.cardLabel }, label),
@@ -796,6 +805,11 @@ window.__ModuleLoader__.load({
           })),
           remainH > 0 ? h('div', { style: S.small }, t('baselineEta', { h: remainH.toFixed(1), eta })) : null,
           res.reason && remainH <= 0 ? h('div', { style: S.notice }, res.reason) : null,
+          // 采集期已满但覆盖率不足时，数据不会再补回来，状态会永远停在 collecting。
+          // 这里必须给一个可点的出口，否则用户只能看着「建议重新采集」而无处可点。
+          remainH <= 0 || res.coverage_pct < 80
+            ? h('div', { style: { display: 'flex', gap: '8px', marginTop: '4px' } }, restartBtn)
+            : null,
           status ? h('div', { style: S.small }, status) : null,
         )
       }
@@ -1594,9 +1608,12 @@ window.__ModuleLoader__.load({
           intervalSec,
         }),
 
-        h('div', { style: S.small }, t('updated', {
-          time: String(rec.ts || '').replace('T', ' ').slice(5, 19),
-        })),
+        // 时间按浏览器所在时区换算。
+        // 之前直接截 rec.ts（UTC 字符串），东八区会显示成早 8 小时，
+        // 看起来像「数据是 15:40 更新的」而实际是 23:40。
+        // ts_ms 是这台 DSH 收到数据的时刻，远程主机也一样，
+        // 所以多台主机的更新时间可以直接横向比较。
+        h('div', { style: S.small }, t('updated', { time: fmtLocalTime(rec.ts_ms) })),
       )
     }
 

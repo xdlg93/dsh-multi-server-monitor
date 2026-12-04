@@ -492,3 +492,23 @@ function emptyResult(minHours, now, reason) {
     recommendations: {},
   }
 }
+
+/** 相邻两条采集记录间隔超过这么久，就认为采集中断过。 */
+export const BASELINE_GAP_MS = 3 * 60 * 60 * 1000
+
+/**
+ * 判断一组采样时间戳里是否出现过长时间空档。
+ *
+ * 插件停用时定时器被销毁，采集停止，但基线窗口的起点留在 state.json 里。
+ * 重新启用后那段空档补不回来，覆盖率永远不够，基线会一直卡在 collecting。
+ * 返回最大间隔（毫秒），调用方据此决定是否重新计时。
+ */
+export function maxSamplingGap(times) {
+  if (!Array.isArray(times) || times.length < 2) return 0
+  const sorted = [...times].filter((t) => Number.isFinite(t)).sort((a, b) => a - b)
+  let max = 0
+  for (let i = 1; i < sorted.length; i += 1) {
+    max = Math.max(max, sorted[i] - sorted[i - 1])
+  }
+  return max
+}

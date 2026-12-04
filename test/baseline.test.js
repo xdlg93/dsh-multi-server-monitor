@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 import {
-  percentile, summarize, recommend, computeBaseline, RULES,
+  percentile, summarize, recommend, computeBaseline, RULES, maxSamplingGap,
   BASELINE_MIN_HOURS, BASELINE_MIN_SAMPLES,
 } from '../src/baseline.js'
 
@@ -329,4 +329,28 @@ test('窗口未走完时覆盖率按已过时长算，不应虚低', async () =>
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('maxSamplingGap 识别采集中断', () => {
+  const t = (m) => m * 60000
+  // 正常：每分钟一条
+  assert.equal(maxSamplingGap([t(0), t(1), t(2), t(3)]), t(1))
+  // 中间停了 3 小时（插件被停用）
+  assert.equal(maxSamplingGap([t(0), t(1), t(181), t(182)]), t(180))
+  // 少于两条看不出间隔
+  assert.equal(maxSamplingGap([t(5)]), 0)
+  assert.equal(maxSamplingGap([]), 0)
+  // 乱序也要算对
+  assert.equal(maxSamplingGap([t(10), t(0), t(5)]), t(5))
+})
+
+test('超过 3 小时的空档判定为中断', async () => {
+  const { BASELINE_GAP_MS } = await import('../src/baseline.js')
+  const t = (m) => m * 60000
+  // 阈值 3 小时：中断 3 小时内覆盖率仍 >= 87.5%，重置只会白扔已采的数据
+  assert.ok(maxSamplingGap([t(0), t(181)]) > BASELINE_GAP_MS, '181 分钟空档算中断')
+  assert.ok(maxSamplingGap([t(0), t(180)]) <= BASELINE_GAP_MS, '180 分钟空档刚好不算')
+  assert.ok(maxSamplingGap([t(0), t(60)]) <= BASELINE_GAP_MS, '1 小时空档不算')
+  // 实际卡住的那次：停了 7.2 小时，必须判定为中断
+  assert.ok(maxSamplingGap([t(0), t(432)]) > BASELINE_GAP_MS, '7.2 小时空档必须算中断')
 })

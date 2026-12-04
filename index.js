@@ -22,7 +22,9 @@ import { loadHosts, saveHosts, validateHost, hostDataDir, HOST_LABEL_RE } from '
 import { migrateLocalData } from './src/migrate.js'
 import { SshHost, testSsh } from './src/ssh-host.js'
 import { buildTrend } from './src/trend.js'
-import { computeBaseline, RULES as BASELINE_RULES } from './src/baseline.js'
+import {
+  computeBaseline, RULES as BASELINE_RULES, maxSamplingGap, BASELINE_GAP_MS,
+} from './src/baseline.js'
 import * as A from './src/alert.js'
 import { adaptiveThresholds, describeAdaptive } from './src/adaptive.js'
 
@@ -238,6 +240,57 @@ export async function apply(ctx, config) {
     return { ...BASELINE_DEFAULT, startAt }
   }
 
+  /**
+   * 插件停用期间定时器被销毁，采集中断，但 startAt 留在 state.json 里。
+   * 重新启用后这段时间没有数据，覆盖率永远不够，基线会一直卡在 collecting。
+   *
+   * 这里在启动时扫一遍窗口内的实际时间戳：相邻两条记录间隔超过
+   * BASELINE_GAP_MS（3 小时）就算中断过，把 startAt 重置为现在，重新采 24 小时。
+   * 只做一次，重置后写回 state.json，不会每次启动都重置。
+   */
+  async function resetBaselineIfInterrupted() {
+    const st = await A.loadState(localDataDir)
+    const bs = st.baseline
+    if (!bs || !bs.startAt) return null
+    if (bs.status === 'applied' || bs.status === 'dismissed') return null
+
+    const times = []
+    try {
+      const dir = join(localDataDir, 'metrics')
+      const files = (await readdir(dir)).filter((f) => f.startsWith('metrics-') && f.endsWith('.jsonl')).sort()
+      for (const f of files) {
+        const raw = await readFile(join(dir, f), 'utf8')
+        for (const line of raw.split('\n')) {
+          if (!line.trim()) continue
+          try {
+            const t = JSON.parse(line).ts_ms
+            if (Number.isFinite(t) && t >= bs.startAt) times.push(t)
+          } catch {
+            // 坏行跳过
+          }
+        }
+      }
+    } catch {
+      return null
+    }
+    if (times.length < 2) return null
+    const maxGap = maxSamplingGap(times)
+    if (maxGap <= BASELINE_GAP_MS) return null
+
+    // 中断过：从现在重新计时，并记一条日志方便回溯
+    await updateBaseline((s2) => {
+      s2.startAt = Date.now()
+      s2.status = 'collecting'
+      s2.result = null
+      s2.appliedAt = null
+      s2.appliedKeys = null
+      s2.lastComputedAt = null
+    })
+    await A.appendLog(localDataDir,
+      `${new Date().toISOString()}  BASELINE-AUTO-RESTART  检测到采集中断（最大间隔 ${Math.round(maxGap / 60000)} 分钟），已重新计时`)
+    return { maxGap }
+  }
+
   /** 修改并持久化基线状态。 */
   async function updateBaseline(mutate) {
     const st = await A.loadState(localDataDir)
@@ -408,6 +461,13 @@ export async function apply(ctx, config) {
     }
   }
   await ensureHostDirs()
+
+  // 停用期间采集中断过就重新计时，否则基线会永远卡在覆盖率不足
+  try {
+    await resetBaselineIfInterrupted()
+  } catch (e) {
+    ctx.logger?.warn?.('dsh-multi-server-monitor: 基线中断检测失败 %s', String(e?.message || e))
+  }
 
   function runtimeOf(name) {
     return runtimes.get(name) || runtimes.get(localEntry.name) || null

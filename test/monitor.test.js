@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import * as C from '../src/collector.js'
 import * as A from '../src/attribute.js'
 import * as AL from '../src/alert.js'
-import { LocalHost, probeLocalCapabilities } from '../src/host.js'
+import { probeLocalCapabilities } from '../src/host.js'
 
 test('cpuDelta 正确计算各状态占比', () => {
   const prev = { user: 100, nice: 0, system: 50, idle: 850, iowait: 0, irq: 0, softirq: 0, steal: 0, guest: 0, guest_nice: 0 }
@@ -225,25 +225,83 @@ test('renderMessage 生成可读告警文本', () => {
   assert.ok(text.length < 1800, '微信单条上限 1800 字符')
 })
 
-test('probeLocalCapabilities 在无 GPU 无 Docker 时也能返回', async () => {
+/**
+ * 假主机：按路径返回固定的 /proc 内容。
+ *
+ * 这些测试原先读真实 /proc 和真实 nvidia-smi，在本机通过、在 CI 的容器
+ * 里行为不同（挂载点、进程数、有没有 GPU 都不一样），导致 CI 红而本地绿。
+ * 采集逻辑的输入是文本，所以给固定文本就够，也更稳定。
+ */
+function fakeHost({ files = {}, mounts = '', nvidia = null } = {}) {
+  return {
+    kind: 'local',
+    read: async (p) => files[p] ?? null,
+    exec: async (argv) => {
+      if (argv[0] === 'nvidia-smi' && nvidia) return nvidia
+      return null
+    },
+    listDir: async (p) => (p === '/proc' ? Object.keys(files)
+      .filter((k) => k.startsWith('/proc/') && k.endsWith('/stat'))
+      .map((k) => k.split('/')[2]) : null),
+    statfs: async (mount) => (mount === '/' ? { bsize: 4096, blocks: 1000, bfree: 400, bavail: 350, files: 100, ffree: 90 } : null),
+  }
+}
+
+test('probeLocalCapabilities 在没有 GPU 与 Docker 时也能返回结构', async () => {
+  // 真实探测依赖宿主机，这里只验证返回值形状：调用方按字段名读，
+  // 缺字段会让阈值初始化和看板崩掉。
   const cap = await probeLocalCapabilities()
   assert.equal(typeof cap.nvidia, 'boolean')
   assert.equal(typeof cap.docker, 'boolean')
-  assert.ok(cap.ncpu >= 1)
+  assert.equal(typeof cap.ncpu, 'number')
+  assert.equal(typeof cap.mem_total_bytes, 'number')
+  assert.equal(typeof cap.can_pss, 'boolean')
 })
 
-test('readDisks 返回的挂载点结构完整', async () => {
-  const disks = await C.readDisks(new LocalHost(null))
-  if (disks.length === 0) return  // 容器里可能没有真实挂载
-  for (const d of disks) {
-    assert.equal(typeof d.mount, 'string')
-    assert.ok(d.used_pct === null || (d.used_pct >= 0 && d.used_pct <= 100))
+test('readDisks 解析固定 mounts 并算出使用率', async () => {
+  const host = fakeHost({ files: { '/proc/mounts': '/dev/sda1 / ext4 rw 0 0\ntmpfs /dev/shm tmpfs rw 0 0\n' } })
+  const disks = await C.readDisks(host)
+  assert.equal(disks.length, 1, 'tmpfs 应被过滤')
+  assert.equal(disks[0].mount, '/')
+  assert.equal(disks[0].block_dev, 'sda')
+  // (1000 - 400) / ((1000 - 400) + 350) = 63.16%
+  assert.equal(disks[0].used_pct, 63.16)
+  assert.equal(disks[0].inode_pct, 10)
+})
+
+test('readDisks 在 statfs 失败时跳过该挂载点而不是崩', async () => {
+  const host = {
+    read: async () => '/dev/sda1 / ext4 rw 0 0\n',
+    statfs: async () => null,
   }
+  assert.deepEqual(await C.readDisks(host), [])
 })
 
-test('readGpus 在无 nvidia-smi 时返回空数组', async () => {
-  const gpus = await C.readGpus(new LocalHost(null))
-  assert.ok(Array.isArray(gpus))
+test('readGpus 在没有 nvidia-smi 时返回空数组', async () => {
+  assert.deepEqual(await C.readGpus(fakeHost()), [])
+})
+
+test('readGpus 解析 nvidia-smi 输出', async () => {
+  const csv = '0, GPU-abc, NVIDIA RTX 6000, 80, 90000, 97887, 65, 400.0, 600.0\n'
+  const gpus = await C.readGpus(fakeHost({ nvidia: csv }))
+  assert.equal(gpus.length, 1)
+  assert.equal(gpus[0].index, 0)
+  assert.equal(gpus[0].util_pct, 80)
+  assert.equal(gpus[0].mem_used_pct, 91.94)
+  assert.equal(gpus[0].power_pct, 66.67)
+})
+
+test('readMemInfo 用固定 meminfo 算出使用率', async () => {
+  const meminfo = [
+    'MemTotal:       1000000 kB',
+    'MemAvailable:    400000 kB',
+    'SwapTotal:            0 kB',
+    'SwapFree:             0 kB',
+  ].join('\n')
+  const mem = await C.readMemInfo(fakeHost({ files: { '/proc/meminfo': meminfo } }))
+  assert.equal(mem.total, 1000000 * 1024)
+  assert.equal(mem.used_pct, 60)
+  assert.equal(mem.swap_used_pct, null)
 })
 
 test('attributeMemory 每个 unit 都带 pids', async () => {
@@ -253,7 +311,7 @@ test('attributeMemory 每个 unit 都带 pids', async () => {
     { pid: 102, comm: 'svc', utime: 0, stime: 0, rss_pages: 100, num_threads: 1 },
   ]
   const cgroups = new Map([[101, '/system.slice/svc.service'], [102, '/system.slice/svc.service']])
-  const units = await A.attributeMemory(new LocalHost(null), procs, cgroups, { pss: false })
+  const units = await A.attributeMemory(fakeHost(), procs, cgroups, { pss: false })
   assert.equal(units.length, 1)
   assert.ok(Array.isArray(units[0].pids), 'pids 必须是数组')
   assert.deepEqual(units[0].pids, [101, 102], '应包含两个进程的 pid')
@@ -263,7 +321,7 @@ test('attributeMemory 容器 unit 也带 pids', async () => {
   const cid = 'b'.repeat(64)
   const cg = `/system.slice/docker-${cid}.scope`
   const procs = [{ pid: 201, comm: 'py', utime: 0, stime: 0, rss_pages: 100, num_threads: 1 }]
-  const units = await A.attributeMemory(new LocalHost(null), procs, new Map([[201, cg]]), { pss: false })
+  const units = await A.attributeMemory(fakeHost(), procs, new Map([[201, cg]]), { pss: false })
   assert.equal(units.length, 1)
   assert.equal(units[0].type, 'container')
   assert.deepEqual(units[0].pids, [201])
@@ -304,6 +362,6 @@ test('attributeMemory 也给出 main_pid', async () => {
     { pid: 101, comm: 'svc', ppid: 100, utime: 0, stime: 0, rss_pages: 10, num_threads: 1 },
   ]
   const cgroups = new Map([[100, '/system.slice/svc.service'], [101, '/system.slice/svc.service']])
-  const units = await A.attributeMemory(new LocalHost(null), procs, cgroups, { pss: false })
+  const units = await A.attributeMemory(fakeHost(), procs, cgroups, { pss: false })
   assert.equal(units[0].main_pid, 100, 'ppid=1 不在组内，100 是主进程')
 })
