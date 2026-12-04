@@ -494,21 +494,69 @@ function emptyResult(minHours, now, reason) {
 }
 
 /** 相邻两条采集记录间隔超过这么久，就认为采集中断过。 */
+/**
+ * 中断判定：单次超过 3 小时，或累计超过 5 小时，就认为采集被打断过。
+ *
+ * 为什么两个都要：
+ *   - 单次阈值管「真停机」：关机一夜、停用一下午，一次就够长。
+ *   - 累计阈值管「多次小中断」：一天重启十次，每次 40 分钟，单看都不到 3 小时，
+ *     但加起来 6 小时，覆盖率掉到 75%，基线照样完不成。
+ * 5 小时对应覆盖率 79%，正好卡在 80% 的门槛下方。
+ */
 export const BASELINE_GAP_MS = 3 * 60 * 60 * 1000
+export const BASELINE_TOTAL_GAP_MS = 5 * 60 * 60 * 1000
 
 /**
- * 判断一组采样时间戳里是否出现过长时间空档。
+ * 统计一组采样时间戳里的中断情况。
  *
  * 插件停用时定时器被销毁，采集停止，但基线窗口的起点留在 state.json 里。
  * 重新启用后那段空档补不回来，覆盖率永远不够，基线会一直卡在 collecting。
- * 返回最大间隔（毫秒），调用方据此决定是否重新计时。
+ *
+ * 关键难点是区分「正常采样间隔」和「真的断了」：
+ * 一天重启 20 次、每次只停 1 分钟，如果按固定阈值扣减，
+ * 重启前后的记录间隔（可能一小时）会被算成中断，累计出十几个小时。
+ *
+ * 做法是用中位数识别正常间隔：正常采样占绝大多数，中位数就是它（60 或 120 秒）。
+ * 只有超过中位数 3 倍的间隔才算一次中断，重启那点时间不会被计入。
+ *
+ * 返回 { maxGap, totalGap, interrupted, median }。
  */
-export function maxSamplingGap(times) {
-  if (!Array.isArray(times) || times.length < 2) return 0
+export function analyzeSamplingGaps(times, opts = {}) {
+  const maxThreshold = opts.maxGapMs ?? BASELINE_GAP_MS
+  const totalThreshold = opts.totalGapMs ?? BASELINE_TOTAL_GAP_MS
+  const result = { maxGap: 0, totalGap: 0, interrupted: false, median: 0 }
+  if (!Array.isArray(times) || times.length < 3) return result
+
   const sorted = [...times].filter((t) => Number.isFinite(t)).sort((a, b) => a - b)
-  let max = 0
+  const gaps = []
   for (let i = 1; i < sorted.length; i += 1) {
-    max = Math.max(max, sorted[i] - sorted[i - 1])
+    const gap = sorted[i] - sorted[i - 1]
+    gaps.push(gap)
+    result.maxGap = Math.max(result.maxGap, gap)
   }
-  return max
+  if (gaps.length === 0) return result
+
+  // 中位数 = 正常采样间隔
+  const sortedGaps = [...gaps].sort((a, b) => a - b)
+  const mid = Math.floor(sortedGaps.length / 2)
+  const median = sortedGaps.length % 2 === 1
+    ? sortedGaps[mid]
+    : Math.round((sortedGaps[mid - 1] + sortedGaps[mid]) / 2)
+  result.median = median
+
+  // 只有明显超过正常间隔的才算中断：低于 3 倍中位数的一律忽略，
+  // 这样「重启 1 分钟」不会被当成中断，「停用 2 小时」才会。
+  const outlierFactor = opts.outlierFactor ?? 3
+  const cutoff = Math.max(median * outlierFactor, opts.minGapMs ?? 5 * 60 * 1000)
+  for (const gap of gaps) {
+    if (gap > cutoff) result.totalGap += gap
+  }
+
+  result.interrupted = result.maxGap > maxThreshold || result.totalGap > totalThreshold
+  return result
+}
+
+/** 最长的一次空档（毫秒）。保留给只需要看单次中断的调用方。 */
+export function maxSamplingGap(times) {
+  return analyzeSamplingGaps(times).maxGap
 }

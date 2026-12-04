@@ -4,6 +4,34 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.1.4
+
+### Added
+
+- Collect again is always available while collecting, not only when coverage
+  is short. Someone who changes what the machine does mid-window can start over
+  without waiting the full 24 hours.
+- Collecting again asks for confirmation and says it discards the current
+  progress.
+
+### Changed
+
+- An interrupted sampling window restarts when a single gap exceeds three
+  hours, or when all gaps together exceed five hours. A short stop leaves
+  coverage above 87%, so restarting would only discard data.
+- Gaps are recognised by comparing them with the median sampling interval, not
+  with a fixed number. Restarting the Host twenty times a day, a minute each,
+  adds up to nothing; before this change those restarts counted as hours of
+  downtime and triggered a pointless restart.
+
+### Fixed
+
+- `day.test.js` asserted that the UTC date and the local date differ for one
+  instant. That is true in UTC+8 and impossible in UTC, which is what CI runs,
+  so the suite failed there and passed here. It now checks what it means to
+  check, and the baseline and trend fixtures name their files by local date
+  instead of UTC date.
+
 ## 0.1.3
 
 ### Added

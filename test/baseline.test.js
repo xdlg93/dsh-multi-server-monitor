@@ -346,13 +346,64 @@ test('maxSamplingGap 识别采集中断', () => {
   assert.equal(maxSamplingGap([t(10), t(0), t(5)]), t(5))
 })
 
-test('超过 3 小时的空档判定为中断', async () => {
-  const { BASELINE_GAP_MS } = await import('../src/baseline.js')
-  const t = (m) => m * 60000
-  // 阈值 3 小时：中断 3 小时内覆盖率仍 >= 87.5%，重置只会白扔已采的数据
-  assert.ok(maxSamplingGap([t(0), t(181)]) > BASELINE_GAP_MS, '181 分钟空档算中断')
-  assert.ok(maxSamplingGap([t(0), t(180)]) <= BASELINE_GAP_MS, '180 分钟空档刚好不算')
-  assert.ok(maxSamplingGap([t(0), t(60)]) <= BASELINE_GAP_MS, '1 小时空档不算')
-  // 实际卡住的那次：停了 7.2 小时，必须判定为中断
-  assert.ok(maxSamplingGap([t(0), t(432)]) > BASELINE_GAP_MS, '7.2 小时空档必须算中断')
+test('单次超过 3 小时、或累计超过 5 小时都算中断', async () => {
+  const { analyzeSamplingGaps, BASELINE_GAP_MS, BASELINE_TOTAL_GAP_MS } = await import('../src/baseline.js')
+  const M = 60000
+  // 造数据：采 runMin 分钟，停 gapMin 分钟，重复 times 次
+  const build = (times, runMin, gapMin) => {
+    const out = []
+    let t = 0
+    for (let i = 0; i < times; i += 1) {
+      for (let m = 0; m < runMin; m += 1) out.push((t + m) * M)
+      t += runMin + gapMin
+    }
+    for (let m = 0; m < runMin; m += 1) out.push((t + m) * M)
+    return out
+  }
+
+  // 一次停机 4 小时：单次超阈值
+  const once = analyzeSamplingGaps(build(1, 60, 240))
+  assert.ok(once.interrupted, '一次 4 小时应判定为中断')
+  assert.equal(once.median, M, '正常间隔 60 秒')
+
+  // 三次各停 2 小时：单次都没超 3 小时，累计 6 小时超 5 小时
+  const many = analyzeSamplingGaps(build(3, 60, 120))
+  assert.ok(many.interrupted, '三次各 2 小时累计 6 小时应判定为中断')
+  assert.ok(many.maxGap <= BASELINE_GAP_MS, '单次都没超过 3 小时')
+  assert.ok(many.totalGap > BASELINE_TOTAL_GAP_MS, '累计应超过 5 小时')
+
+  // 一天重启 20 次、每次只停 1 分钟：不能算中断
+  const restarts = analyzeSamplingGaps(build(20, 60, 1))
+  assert.ok(!restarts.interrupted, '频繁重启不能触发重置')
+  assert.equal(restarts.totalGap, 0, '重启那点时间不计入累计')
+
+  // 十次各停 40 分钟：单次不到 3 小时，累计约 6.7 小时
+  const medium = analyzeSamplingGaps(build(10, 60, 40))
+  assert.ok(medium.interrupted, '十次 40 分钟累计应触发')
+
+  // 正常采样：每分钟一条，两小时
+  const normal = []
+  for (let m = 0; m <= 120; m += 1) normal.push(m * M)
+  const ok = analyzeSamplingGaps(normal)
+  assert.ok(!ok.interrupted, '正常采样不能判定为中断')
+  assert.equal(ok.totalGap, 0)
+})
+
+test('中位数识别正常间隔，重启不被误判', async () => {
+  const { analyzeSamplingGaps } = await import('../src/baseline.js')
+  const M = 60000
+  // 正常 60 秒一条，中间一次只停了 1 分钟
+  const times = []
+  for (let m = 0; m <= 60; m += 1) times.push(m * M)
+  for (let m = 62; m <= 120; m += 1) times.push(m * M)
+  const r = analyzeSamplingGaps(times)
+  assert.equal(r.median, M)
+  assert.ok(!r.interrupted, '停 1 分钟不算中断')
+  // 120 秒间隔的远程主机同样适用
+  const remote = []
+  for (let m = 0; m <= 60; m += 1) remote.push(m * 2 * M)
+  for (let m = 62; m <= 120; m += 1) remote.push(m * 2 * M)
+  const r2 = analyzeSamplingGaps(remote)
+  assert.equal(r2.median, 2 * M)
+  assert.ok(!r2.interrupted)
 })

@@ -115,6 +115,8 @@ window.__ModuleLoader__.load({
       baselineAppliedAt: '于 {when} 应用了 {n} 项',
       baselineDismissed: '基线已忽略',
       baselineRestart: '重新采集',
+      baselineRestartConfirm: '确认重新采集',
+      baselineRestartWarn: '会清空当前 24 小时进度，重新计时',
       baselineRestarting: '正在重新采集…',
       baselineChanged: '{n} 项与当前不同',
       baselineProgress: '已采集 {done} / {total} 小时（{pct}%）',
@@ -247,6 +249,8 @@ window.__ModuleLoader__.load({
       baselineAppliedAt: '{n} thresholds applied at {when}',
       baselineDismissed: 'Baseline dismissed',
       baselineRestart: 'Recollect',
+      baselineRestartConfirm: 'Confirm restart',
+      baselineRestartWarn: 'Clears the current 24-hour progress and starts over',
       baselineRestarting: 'Restarting baseline…',
       baselineChanged: '{n} differ from current',
       baselineProgress: '{done} / {total} hours collected ({pct}%)',
@@ -676,6 +680,7 @@ window.__ModuleLoader__.load({
       const [data, setData] = React.useState(null)
       const [status, setStatus] = React.useState('')
       const [busy, setBusy] = React.useState(false)
+      const [confirmRestart, setConfirmRestart] = React.useState(false)
       // 本次会话里已经应用过的指标，用于把行标成「✓ 已应用」。
       // 从后端 appliedKeys 初始化，重新采集后由后端清空。
       const [appliedKeys, setAppliedKeys] = React.useState(new Set())
@@ -736,7 +741,8 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const restart = async () => {
+      const doRestart = async () => {
+        setConfirmRestart(false)
         setStatus(t('baselineRestarting'))
         try {
           await call('/baseline/restart')
@@ -746,17 +752,30 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const restartBtn = h('button', {
-        style: { ...S.btn, padding: '3px 10px' },
-        disabled: busy,
-        onClick: restart,
-      }, t('baselineRestart'))
+      // 重新采集会丢掉当前进度，必须二次确认：
+      // 第一次点击只进入确认态，第二次才真正执行。
+      const restartBtn = confirmRestart
+        ? h('span', { style: { display: 'inline-flex', gap: '6px' } },
+          h('button', {
+            style: { ...S.btn, padding: '3px 10px', borderColor: '#d64545', color: '#d64545', fontWeight: 600 },
+            disabled: busy,
+            onClick: doRestart,
+          }, t('baselineRestartConfirm')),
+          h('button', {
+            style: { ...S.btn, padding: '3px 10px' },
+            onClick: () => setConfirmRestart(false),
+          }, t('cancel')))
+        : h('button', {
+          style: { ...S.btn, padding: '3px 10px' },
+          disabled: busy,
+          onClick: () => setConfirmRestart(true),
+        }, t('baselineRestart'))
 
       // dismissed：只留一行入口，点一下重新开始采集
       if (state === 'dismissed') {
         return h('div', {
           style: { ...S.small, cursor: 'pointer', opacity: 0.6, display: 'flex', gap: '6px', alignItems: 'center' },
-          onClick: restart,
+          onClick: () => setConfirmRestart(true),
         }, t('baselineDismissed'), h('span', { style: { textDecoration: 'underline' } }, t('baselineRestart')))
       }
 
@@ -805,11 +824,13 @@ window.__ModuleLoader__.load({
           })),
           remainH > 0 ? h('div', { style: S.small }, t('baselineEta', { h: remainH.toFixed(1), eta })) : null,
           res.reason && remainH <= 0 ? h('div', { style: S.notice }, res.reason) : null,
-          // 采集期已满但覆盖率不足时，数据不会再补回来，状态会永远停在 collecting。
-          // 这里必须给一个可点的出口，否则用户只能看着「建议重新采集」而无处可点。
-          remainH <= 0 || res.coverage_pct < 80
-            ? h('div', { style: { display: 'flex', gap: '8px', marginTop: '4px' } }, restartBtn)
-            : null,
+          // 采集过程中始终给一个出口：用户可能换了机器负载模式，想重来一次。
+          // 之前只在「覆盖率不足」时显示，正常采集时想重来只能等满 24 小时。
+          h('div', { style: { display: 'flex', gap: '8px', marginTop: '4px', alignItems: 'center' } },
+            restartBtn,
+            confirmRestart
+              ? h('span', { style: S.small }, t('baselineRestartWarn'))
+              : null),
           status ? h('div', { style: S.small }, status) : null,
         )
       }

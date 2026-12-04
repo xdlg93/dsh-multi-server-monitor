@@ -23,7 +23,7 @@ import { migrateLocalData } from './src/migrate.js'
 import { SshHost, testSsh } from './src/ssh-host.js'
 import { buildTrend } from './src/trend.js'
 import {
-  computeBaseline, RULES as BASELINE_RULES, maxSamplingGap, BASELINE_GAP_MS,
+  computeBaseline, RULES as BASELINE_RULES, analyzeSamplingGaps,
 } from './src/baseline.js'
 import * as A from './src/alert.js'
 import { adaptiveThresholds, describeAdaptive } from './src/adaptive.js'
@@ -245,7 +245,8 @@ export async function apply(ctx, config) {
    * 重新启用后这段时间没有数据，覆盖率永远不够，基线会一直卡在 collecting。
    *
    * 这里在启动时扫一遍窗口内的实际时间戳：相邻两条记录间隔超过
-   * BASELINE_GAP_MS（3 小时）就算中断过，把 startAt 重置为现在，重新采 24 小时。
+   * 单次超过 3 小时、或多次累计超过 5 小时就算中断过，
+   * 把 startAt 重置为现在，重新采 24 小时。
    * 只做一次，重置后写回 state.json，不会每次启动都重置。
    */
   async function resetBaselineIfInterrupted() {
@@ -274,8 +275,10 @@ export async function apply(ctx, config) {
       return null
     }
     if (times.length < 2) return null
-    const maxGap = maxSamplingGap(times)
-    if (maxGap <= BASELINE_GAP_MS) return null
+    // 单次超过 3 小时或累计超过 5 小时都算中断
+    const gaps = analyzeSamplingGaps(times)
+    if (!gaps.interrupted) return null
+    const maxGap = gaps.maxGap
 
     // 中断过：从现在重新计时，并记一条日志方便回溯
     await updateBaseline((s2) => {
@@ -287,8 +290,9 @@ export async function apply(ctx, config) {
       s2.lastComputedAt = null
     })
     await A.appendLog(localDataDir,
-      `${new Date().toISOString()}  BASELINE-AUTO-RESTART  检测到采集中断（最大间隔 ${Math.round(maxGap / 60000)} 分钟），已重新计时`)
-    return { maxGap }
+      `${new Date().toISOString()}  BASELINE-AUTO-RESTART  检测到采集中断`
+      + `（最长 ${Math.round(maxGap / 60000)} 分钟，累计 ${Math.round(gaps.totalGap / 60000)} 分钟），已重新计时`)
+    return gaps
   }
 
   /** 修改并持久化基线状态。 */
