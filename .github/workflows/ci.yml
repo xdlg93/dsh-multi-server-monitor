@@ -27,5 +27,19 @@ jobs:
       - name: Unit tests
         run: node --test test/*.test.js
 
+      # 失败时把每个文件的退出码打出来，定位是哪一份测试挂了。
+      # 之前只看到「exit code 1」，没有测试名，查了很久也复现不了。
+      - name: Which test file failed
+        if: failure()
+        run: |
+          for f in test/*.test.js; do
+            if node --test "$f" > /tmp/out.txt 2>&1; then
+              echo "PASS $f"
+            else
+              echo "FAIL $f"
+              grep -E "^not ok|^✖|Error|AssertionError" /tmp/out.txt | head -10
+            fi
+          done
+
       - name: Verify index digests
         run: node scripts/verify-index-digests.mjs
