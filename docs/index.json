@@ -57,6 +57,20 @@
       },
       "versions": [
         {
+          "version": "0.1.6",
+          "publishTimestamp": 1796463680,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xdlg93/dsh-multi-server-monitor",
+            "commit": "d1ada3d1f37d29de10c8e6502dc2e2e40d347aa3"
+          },
+          "engines": {
+            "dsh": "^0.2.3-alpha.2"
+          },
+          "tgz": "https://xdlg93.github.io/dsh-multi-server-monitor/pkg/dsh-multi-server-monitor-0.1.6.tgz",
+          "tgzSha256": "2ac3cdb40560f7c5d3810b523fa2899f5c96dfc20edca842393bf7dffa90f4a9"
+        },
+        {
           "version": "0.1.5",
           "publishTimestamp": 1796461298,
           "source": {
