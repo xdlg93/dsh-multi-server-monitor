@@ -538,10 +538,24 @@ window.__ModuleLoader__.load({
             style: {
               ...S.btn, marginLeft: 'auto', padding: '2px 10px',
               fontSize: '11px', flexShrink: 0,
+              display: 'inline-flex', alignItems: 'center', lineHeight: 1,
             },
             onClick: (e) => { e.stopPropagation(); toggle() },
             title: open ? t('collapse') : t('expand'),
-          }, open ? '● ' + t('collapse') : '○ ' + t('expand')),
+          },
+            // 圆点用 CSS 画，不用「●」字符：字符的字形大小随字体变，
+            // 在深色主题或不同系统上会显得过大过粗。
+            h('span', {
+              style: {
+                display: 'inline-block', width: '7px', height: '7px',
+                borderRadius: '50%', marginRight: '5px', flexShrink: 0,
+                background: open ? 'currentColor' : 'transparent',
+                border: open ? 'none' : '1.5px solid currentColor',
+                opacity: open ? 0.85 : 0.55,
+                verticalAlign: 'middle',
+              },
+            }),
+            open ? t('collapse') : t('expand')),
         ),
         extra ? h('div', { style: { ...S.small, marginTop: '-6px' } }, extra) : null,
         open ? children : null,
@@ -1032,34 +1046,71 @@ window.__ModuleLoader__.load({
       disabled: { dot: '#9ca3af', label: 'statusDisabled' },
     }
 
+    /**
+     * 主机切换器。
+     *
+     * 三个问题在这里一起解决：
+     *   1. 选中态不明显 —— 原来只靠浅色背景和字重，看不出当前在看哪台。
+     *      现在选中项用实心深色底 + 白字，未选中用描边。
+     *   2. code 与 SSH 不在一行 —— 不同字号的文本基线不齐。
+     *      把 SSH 做成同字号的小标签，并用 lineHeight 1 对齐。
+     *   3. 「添加主机」混在主机列表里 —— 用分隔线与主机项分开。
+     */
     function HostSwitcher({ hosts, current, onSelect, onAdd, t }) {
+      const activeName = current || null
       return h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' } },
         (hosts || []).map((host) => {
           const st = STATUS_STYLE[host.status] || STATUS_STYLE.pending
-          const active = host.name === current
+          const active = host.name === activeName
           return h('button', {
             key: host.name,
             style: {
               ...S.btn,
               display: 'inline-flex', alignItems: 'center', gap: '6px',
-              // 按钮内的名称和 SSH 标签必须待在同一行：
-              // 默认 white-space 允许换行，窄屏时会被拆成两行
               whiteSpace: 'nowrap', flexWrap: 'nowrap',
-              background: active ? 'var(--dsw-alias-bg-selected, #e8f0fe)' : undefined,
+              lineHeight: 1,
+              padding: '6px 12px',
+              // 选中：实心深色底 + 白字；未选中：普通描边
+              background: active ? 'var(--dsw-alias-bg-inverse, #1f2937)' : 'transparent',
+              color: active ? '#fff' : 'inherit',
+              borderColor: active ? 'transparent' : 'var(--dsw-alias-border-subtle, rgba(128,128,128,.3))',
               fontWeight: active ? 600 : 400,
-              opacity: host.enabled ? 1 : 0.55,
+              opacity: host.enabled ? 1 : 0.5,
+              cursor: 'pointer',
             },
             onClick: () => onSelect(host.name),
             title: host.error || '',
+            'aria-pressed': active ? 'true' : 'false',
           },
-            h('span', { style: { width: '8px', height: '8px', borderRadius: '50%', background: st.dot, flexShrink: 0 } }),
-            h('span', { style: { whiteSpace: 'nowrap' } }, host.label || host.name),
+            h('span', {
+              style: {
+                width: '8px', height: '8px', borderRadius: '50%',
+                background: st.dot, flexShrink: 0, display: 'inline-block',
+              },
+            }),
+            h('span', { style: { whiteSpace: 'nowrap', lineHeight: 1 } }, host.label || host.name),
             host.kind === 'ssh'
-              ? h('span', { style: { ...S.small, whiteSpace: 'nowrap', opacity: 0.7 } }, 'SSH')
+              // 与主机名同字号，靠 lineHeight 对齐；用半透明底色做成标签而不是小字
+              ? h('span', {
+                style: {
+                  fontSize: '11px', lineHeight: 1, padding: '1px 5px', borderRadius: '4px',
+                  background: active ? 'rgba(255,255,255,.22)' : 'rgba(128,128,128,.16)',
+                  whiteSpace: 'nowrap', display: 'inline-block',
+                },
+              }, 'SSH')
               : null,
           )
         }),
-        h('button', { style: S.btn, onClick: onAdd }, t('hostAdd')),
+        h('span', {
+          style: {
+            width: '1px', height: '20px', margin: '0 4px', flexShrink: 0,
+            background: 'var(--dsw-alias-border-subtle, rgba(128,128,128,.3))',
+          },
+        }),
+        h('button', {
+          style: { ...S.btn, lineHeight: 1, padding: '6px 12px', whiteSpace: 'nowrap' },
+          onClick: onAdd,
+        }, t('hostAdd')),
       )
     }
 
@@ -1084,7 +1135,12 @@ window.__ModuleLoader__.load({
             const age = host.last_ok_at ? Math.round((Date.now() - host.last_ok_at) / 60000) : null
             return h('tr', {
               key: host.name,
-              style: { cursor: 'pointer', background: host.name === current ? 'var(--dsw-alias-bg-subtle, #f8fafc)' : undefined },
+              // 当前主机的行高亮：用半透明叠加而不是固定色。
+              // 固定浅色（#f8fafc）在深色模式下会变成一条白底，文字看不见。
+              style: {
+                cursor: 'pointer',
+                background: host.name === current ? 'rgba(128,128,128,.14)' : undefined,
+              },
               onClick: () => onSelect(host.name),
             },
               h('td', { style: { ...S.td, whiteSpace: 'nowrap' } },

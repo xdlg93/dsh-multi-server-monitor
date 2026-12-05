@@ -4,6 +4,26 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.1.7
+
+### Changed
+
+- The host switcher shows which host is selected with a solid dark pill and
+  white text. Before, the only difference was a faint background and a heavier
+  weight, which was hard to tell apart at a glance.
+- The SSH tag sits on the same line as the host name, sized as a small label
+  instead of smaller text, which had been sitting a few pixels low.
+- A divider separates the host buttons from Add host, which previously looked
+  like one more host.
+- The collapse marker is a 7px CSS dot instead of the ● glyph. Glyph size
+  follows the font, so it looked oversized and heavy in the dark theme.
+
+### Fixed
+
+- The current host's row in the overview was highlighted with a near-white
+  fallback colour, which turned the whole row white in the dark theme and hid
+  the text. It now uses a translucent overlay that works in both themes.
+
 ## 0.1.6
 
 ### Fixed
