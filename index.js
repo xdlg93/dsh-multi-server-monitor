@@ -506,6 +506,7 @@ export async function apply(ctx, config) {
         interval_seconds: Math.max(30, Number(entry.intervalSeconds) || (entry.kind === 'local'
           ? intervalSec
           : remoteIntervalSec)),
+        last_duration_ms: rt?.lastDurationMs ?? null,
         last_ok_at: rec?.ts_ms || null,
         metrics: rec ? {
           cpu_util: rec.cpu?.util ?? null,
@@ -582,6 +583,7 @@ export async function apply(ctx, config) {
 
   async function tick(rt) {
     if (rt.running) return
+    const startedAt = Date.now()
     rt.running = true
     try {
       // 远程主机每轮先取一次完整快照，采样期间的所有读取都走这份快照
@@ -627,6 +629,8 @@ export async function apply(ctx, config) {
       rt.lastError = null
       rt.failures = 0
       rt.lastRunAt = Date.now()
+      // 记录本轮耗时：远程主机一次 2-3 秒，接近间隔时调度会开始丢拍
+      rt.lastDurationMs = rt.lastRunAt - startedAt
 
       const state = await A.loadState(rt.dataDir)
 
@@ -750,13 +754,24 @@ export async function apply(ctx, config) {
   async function schedulerTick(forceNames = null) {
     const now = Date.now()
     const due = []
+    const skipped = []
     for (const rt of runtimes.values()) {
       if (!rt.entry.enabled && !forceNames) continue
       if (forceNames && !forceNames.includes(rt.entry.name)) continue
-      if (rt.running) continue
+      if (rt.running) { skipped.push(`${rt.entry.name}:busy`); continue }
       // 用「上次开始时刻 + 间隔」判断到点，避免上一轮慢的时候把下一轮堆起来
-      if (!forceNames && rt.lastRunAt && now - rt.lastRunAt < rt.intervalSec * 1000 - 1000) continue
+      if (!forceNames && rt.lastRunAt && now - rt.lastRunAt < rt.intervalSec * 1000 - 1000) {
+        skipped.push(`${rt.entry.name}:${Math.round((now - rt.lastRunAt) / 1000)}s/${rt.intervalSec}s`)
+        continue
+      }
       due.push(rt)
+    }
+    // 只在有主机被跳过时记一条，避免正常情况刷屏。
+    // 实测踩到过：配置 60 秒，实际每 120 秒才采一次，原因就是每拍都判定「未到点」，
+    // 这条日志能直接看出跳过的原因和已过时间。
+    if (skipped.length > 0 && !forceNames) {
+      ctx.logger?.debug?.('dsh-multi-server-monitor: 调度跳过 %s（拍子 %ds）',
+        skipped.join(', '), beatSec)
     }
     for (let i = 0; i < due.length; i += maxConcurrentHosts) {
       const batch = due.slice(i, i + maxConcurrentHosts)

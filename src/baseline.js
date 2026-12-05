@@ -388,11 +388,18 @@ export async function computeBaseline(opts) {
   const all = allRaw.filter((r) => r.ts_ms >= startAt && r.ts_ms < endAt)
 
   const elapsedHours = Math.max(0, (Math.min(now, endAt) - startAt) / 3600000)
+
+  // 期望样本数按「实际采集间隔」算，不按配置值。
+  // 配置说 60 秒，实际可能因为定时器调度跑成 120 秒（实测踩到过：
+  // 24 小时采了 726 条，按 60 秒算覆盖率只有 50%，其实一条没少）。
+  // 用间隔中位数还原真实节奏，覆盖率才反映「有没有中断」而不是「配置对不对」。
+  const actualInterval = medianInterval(all, intervalSeconds)
+
   // 分母要按「已经过去的时长」算，不是完整的 minHours。
   // 否则窗口还没走完时覆盖率会虚低（例如走了 18 小时、采了 1080 条，
   // 拿 1440 当分母会算出 75%，看起来像采集中断）。
-  const fullExpected = Math.round((minHours * 3600) / Math.max(1, intervalSeconds))
-  const elapsedExpected = Math.round((elapsedHours * 3600) / Math.max(1, intervalSeconds))
+  const fullExpected = Math.round((minHours * 3600) / actualInterval)
+  const elapsedExpected = Math.round((elapsedHours * 3600) / actualInterval)
   const coverage = elapsedExpected > 0
     ? Math.round((all.length / elapsedExpected) * 1000) / 10
     : 0
@@ -449,6 +456,8 @@ export async function computeBaseline(opts) {
     // expected_samples 是「按已过时长应有的样本数」，与覆盖率同一口径
     expected_samples: elapsedExpected,
     expected_full: fullExpected,
+    // 实际采集间隔：与 expected_samples 同一口径，排查覆盖率异常时看它
+    actual_interval_seconds: actualInterval,
     coverage_pct: coverage,
     first_sample: new Date(first).toISOString(),
     last_sample: new Date(last).toISOString(),
@@ -457,6 +466,30 @@ export async function computeBaseline(opts) {
     stats,
     recommendations,
   }
+}
+
+/**
+ * 从实际记录里还原采集间隔（秒）。
+ *
+ * 取相邻记录间隔的中位数：正常采样占绝大多数，中位数就是真实节奏。
+ * 少量中断造成的长间隔不会把它拉偏。
+ * 记录太少（< 3 条）时无法判断，退回配置值。
+ */
+export function medianInterval(records, fallbackSeconds = 60) {
+  if (!Array.isArray(records) || records.length < 3) return Math.max(1, fallbackSeconds)
+  const times = records.map((r) => r.ts_ms).filter((t) => Number.isFinite(t)).sort((a, b) => a - b)
+  if (times.length < 3) return Math.max(1, fallbackSeconds)
+  const gaps = []
+  for (let i = 1; i < times.length; i += 1) {
+    const g = times[i] - times[i - 1]
+    if (g > 0) gaps.push(g)
+  }
+  if (gaps.length === 0) return Math.max(1, fallbackSeconds)
+  gaps.sort((a, b) => a - b)
+  const mid = Math.floor(gaps.length / 2)
+  const median = gaps.length % 2 === 1 ? gaps[mid] : (gaps[mid - 1] + gaps[mid]) / 2
+  // 至少 1 秒，避免脏数据把分母变成 0
+  return Math.max(1, Math.round(median / 1000))
 }
 
 /** 用一句话说清当前状态，给看板直接显示。 */
@@ -483,6 +516,7 @@ function emptyResult(minHours, now, reason) {
     samples: 0,
     expected_samples: 0,
     coverage_pct: 0,
+    actual_interval_seconds: null,
     first_sample: null,
     last_sample: null,
     min_hours: minHours,

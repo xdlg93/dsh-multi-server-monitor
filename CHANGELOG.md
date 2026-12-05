@@ -4,6 +4,24 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.1.5
+
+### Fixed
+
+- Baseline coverage is computed from the interval actually recorded, not the
+  configured one. A host configured for 60 seconds that samples every 120
+  seconds produced 726 samples in 24 hours and a coverage of 50%, which read
+  as an interruption and kept the baseline from ever finishing. The same data
+  now reads as complete.
+- Baseline and threshold tables keep every cell on one line. On a phone, "CPU
+  usage" and the Apply button were splitting across two lines.
+
+### Added
+
+- Scheduling diagnostics. When a host is skipped, the reason and how long it
+  has been are logged, and each host reports how long its last sample took.
+  This is what shows why a 60-second host samples every 120 seconds.
+
 ## 0.1.4
 
 ### Added

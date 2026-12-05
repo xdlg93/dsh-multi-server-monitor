@@ -287,11 +287,14 @@ test('起点之前的记录不计入', async () => {
   }
 })
 
-test('覆盖率不足时不 ready，并说明原因', async () => {
+test('采集不连续时覆盖率不足，不 ready', async () => {
+  // 覆盖率现在按「实际间隔中位数」算，所以不能靠「间隔均匀但条数少」来造缺口：
+  // 那样中位数本身就是 288 秒，覆盖率永远是 100%。
+  // 真实的缺口是「中间停了一段」，这里造 24 小时里只有前 6 小时有数据。
   const now = Date.UTC(2026, 11, 2, 12, 0, 0)
   const startAt = now - 25 * 3600000
-  // 窗口 24 小时应有 1440 条，这里只放 300 条（每 288 秒一条）→ 覆盖率约 21%
-  const records = Array.from({ length: 300 }, (_, i) => rec(startAt + i * 288000, 10, 20))
+  const records = []
+  for (let i = 0; i < 360; i += 1) records.push(rec(startAt + i * 60000, 10, 20))  // 前 6 小时，每分钟一条
   const dir = await makeDir(records)
   try {
     const b = await computeBaseline({ dataDir: dir, now, startAt, intervalSeconds: 60 })
@@ -301,6 +304,36 @@ test('覆盖率不足时不 ready，并说明原因', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('实际间隔与配置不符时，覆盖率按实际间隔算', async () => {
+  // 实测踩到：配置 60 秒，定时器实际跑成 120 秒，
+  // 24 小时只有 726 条，按 60 秒算覆盖率 50%，看起来像中断，其实一条没少。
+  const now = Date.UTC(2026, 11, 2, 12, 0, 0)
+  const startAt = now - 25 * 3600000
+  const records = []
+  for (let i = 0; i < 720; i += 1) records.push(rec(startAt + i * 120000, 10, 20))  // 120 秒一条
+  const dir = await makeDir(records)
+  try {
+    const b = await computeBaseline({ dataDir: dir, now, startAt, intervalSeconds: 60 })
+    assert.equal(b.actual_interval_seconds, 120, '应识别出实际间隔 120 秒')
+    assert.ok(b.coverage_pct >= 99, `按实际间隔算覆盖率应接近 100%，得到 ${b.coverage_pct}`)
+    assert.equal(b.ready, true, '数据完整就应该 ready')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('medianInterval 从记录还原真实间隔', async () => {
+  const { medianInterval } = await import('../src/baseline.js')
+  const mk = (secs) => secs.map((s, i) => ({ ts_ms: i === 0 ? 0 : secs.slice(0, i).reduce((a, b) => a + b, 0) * 1000 }))
+  // 全部 120 秒
+  assert.equal(medianInterval(mk([120, 120, 120, 120])), 120)
+  // 少量长间隔不影响中位数
+  assert.equal(medianInterval(mk([60, 60, 3600, 60, 60, 60])), 60)
+  // 记录太少退回配置值
+  assert.equal(medianInterval([], 60), 60)
+  assert.equal(medianInterval([{ ts_ms: 1 }], 60), 60)
 })
 
 test('不传 startAt 时用最早一条记录作为起点', async () => {
