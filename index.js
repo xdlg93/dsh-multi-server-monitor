@@ -216,18 +216,18 @@ export async function apply(ctx, config) {
   }
 
   /** 读基线状态；没有就按「首次采集时间」初始化。 */
-  async function loadBaseline() {
-    const st = await A.loadState(localDataDir)
+  async function loadBaseline(dir = localDataDir) {
+    const st = await A.loadState(dir)
     if (st.baseline && typeof st.baseline === 'object') {
       return { ...BASELINE_DEFAULT, ...st.baseline }
     }
     // 首次运行：起点取最早一条采集记录，没有就用现在
     let startAt = Date.now()
     try {
-      const dir = join(localDataDir, 'metrics')
-      const files = (await readdir(dir)).filter((f) => f.startsWith('metrics-') && f.endsWith('.jsonl')).sort()
+      const metricsDir = join(dir, 'metrics')
+      const files = (await readdir(metricsDir)).filter((f) => f.startsWith('metrics-') && f.endsWith('.jsonl')).sort()
       if (files.length > 0) {
-        const raw = await readFile(join(dir, files[0]), 'utf8')
+        const raw = await readFile(join(metricsDir, files[0]), 'utf8')
         const firstLine = raw.split('\n').find((l) => l.trim())
         if (firstLine) {
           const t = JSON.parse(firstLine).ts_ms
@@ -296,15 +296,15 @@ export async function apply(ctx, config) {
   }
 
   /** 修改并持久化基线状态。 */
-  async function updateBaseline(mutate) {
-    const st = await A.loadState(localDataDir)
+  async function updateBaseline(mutate, dir = localDataDir) {
+    const st = await A.loadState(dir)
     const bs = { ...BASELINE_DEFAULT, ...(st.baseline || {}) }
     if (!bs.startAt) {
-      bs.startAt = (await loadBaseline()).startAt
+      bs.startAt = (await loadBaseline(dir)).startAt
     }
     mutate(bs)
     st.baseline = bs
-    await A.saveState(localDataDir, st)
+    await A.saveState(dir, st)
     return bs
   }
 
@@ -312,8 +312,8 @@ export async function apply(ctx, config) {
    * 看板读的基线视图：状态 + 缓存结果。
    * 已忽略时不再计算，省掉一次文件扫描。
    */
-  async function baselineView() {
-    const bs = await loadBaseline()
+  async function baselineView(dir = localDataDir, hostThresholds = thresholds) {
+    const bs = await loadBaseline(dir)
     if (bs.status === 'dismissed') {
       return { ...bs, result: null }
     }
@@ -333,9 +333,9 @@ export async function apply(ctx, config) {
       return { ...fresh, result: fresh.result }
     }
     const result = await computeBaseline({
-      dataDir: localDataDir,
+      dataDir: dir,
       startAt: bs.startAt,
-      currentThresholds: thresholds,
+      currentThresholds: hostThresholds,
       minHours: baselineMinHours,
       intervalSeconds: intervalSec,
     })
@@ -344,7 +344,9 @@ export async function apply(ctx, config) {
 
   /** 每小时在采集循环里跑一次，把结果缓存下来，避免每次打开看板都重算。 */
   async function refreshBaselineCache(opts = {}) {
-    const bs = await loadBaseline()
+    const dir = opts.dataDir ?? localDataDir
+    const hostThresholds = opts.thresholds ?? thresholds
+    const bs = await loadBaseline(dir)
     if (bs.status === 'dismissed' || bs.status === 'applied') return
     const now = Date.now()
 
@@ -365,19 +367,60 @@ export async function apply(ctx, config) {
     if (!opts.force && bs.lastComputedAt && now - bs.lastComputedAt < throttleMs && bs.result) return
 
     const result = await computeBaseline({
-      dataDir: localDataDir,
+      dataDir: dir,
       startAt: bs.startAt,
-      currentThresholds: thresholds,
+      currentThresholds: hostThresholds,
       minHours: baselineMinHours,
       intervalSeconds: intervalSec,
     })
     result.algo_version = BASELINE_ALGO_VERSION
-    await updateBaseline((s) => {
-      s.result = result
-      s.lastComputedAt = now
+    await updateBaseline((s2) => {
+      s2.result = result
+      s2.lastComputedAt = now
       // 就绪后固定为 ready，不因为后续数据变化而退回 collecting
-      if (result.ready && s.status === 'collecting') s.status = 'ready'
-    })
+      if (result.ready && s2.status === 'collecting') s2.status = 'ready'
+    }, dir)
+  }
+
+  /**
+   * 每台主机的阈值。
+   *
+   * 全局 thresholds.json 只是「新主机的初始值」：基线推荐出的阈值
+   * 写进各自的 hosts/<name>/thresholds.json，两台机器互不覆盖。
+   * 没有独立文件时继承全局值，所以老数据和新加的主机都能直接用。
+   */
+  const hostThresholdCache = new Map()
+
+  function hostThresholdsPath(name) {
+    return join(hostDataDir(dataDir, name), 'thresholds.json')
+  }
+
+  async function loadHostThresholds(name) {
+    if (name === localEntry.name) {
+      // 本机沿用根目录的 thresholds.json，保持与旧版本一致
+      return thresholds
+    }
+    if (hostThresholdCache.has(name)) return hostThresholdCache.get(name)
+    let merged = { ...thresholds }
+    try {
+      const raw = JSON.parse(await readFile(hostThresholdsPath(name), 'utf8'))
+      merged = { ...thresholds, ...raw }
+    } catch {
+      // 没有独立文件就继承全局
+    }
+    hostThresholdCache.set(name, merged)
+    return merged
+  }
+
+  async function saveHostThresholds(name, next) {
+    if (name === localEntry.name) {
+      thresholds = next
+      await writeFile(thresholdsPath, JSON.stringify(thresholds, null, 2), 'utf8')
+      return
+    }
+    hostThresholdCache.set(name, next)
+    await mkdir(hostDataDir(dataDir, name), { recursive: true })
+    await writeFile(hostThresholdsPath(name), JSON.stringify(next, null, 2), 'utf8')
   }
 
   /** 当前生效的告警策略：settings.json 优先，其次 cordis.patch.yml，最后默认值。 */
@@ -425,6 +468,8 @@ export async function apply(ctx, config) {
       lastRecord: null,
       lastError: null,
       failures: 0,
+      thresholds: null,   // 每台主机自己的阈值，采集后加载
+      lastDurationMs: null,
     }
   }
 
@@ -628,11 +673,14 @@ export async function apply(ctx, config) {
       rt.lastRecord = rec
       rt.lastError = null
       rt.failures = 0
-      rt.lastRunAt = Date.now()
-      // 记录本轮耗时：远程主机一次 2-3 秒，接近间隔时调度会开始丢拍
-      rt.lastDurationMs = rt.lastRunAt - startedAt
+      // 不要在这里写 lastRunAt：调度器已在采集开始前写过。
+      // 再写一次等于把「上次采集时刻」推迟到采集结束，
+      // 结果是每两拍才采一次（实测：配置 60 秒实际 120 秒，配置 180 实际 240）。
+      // 这里只记录本轮耗时，供看板显示和诊断使用。
+      rt.lastDurationMs = Date.now() - startedAt
 
       const state = await A.loadState(rt.dataDir)
+      rt.thresholds = await loadHostThresholds(rt.entry.name)
 
       // TCP 重传率走滑动窗口，写进记录供判定与趋势图使用。
       // 必须在 writeMetrics 之前算好，否则落盘记录里这个字段永远是空的。
@@ -652,7 +700,8 @@ export async function apply(ctx, config) {
           daily_limit: policy.dailyLimit,
           notify_recovery: policy.notifyRecovery,
         },
-        thresholds,
+        // 每台主机用各自的阈值：基线推荐按主机独立写盘，互不覆盖
+        thresholds: rt.thresholds || thresholds,
       }
       const { firing, recovered } = A.evaluate(rec, cfg, state)
 
@@ -720,15 +769,16 @@ export async function apply(ctx, config) {
 
       await A.saveState(rt.dataDir, state)
 
-      // 基线缓存：每小时算一次，避免每次打开看板都重扫文件。
-      // 目前只给本机算基线：远程主机的阈值来自全局默认值，
-      // 逐台学习留到后续版本，避免在没验证过的数据上给出推荐。
-      if (rt.entry.kind === 'local') {
-        try {
-          await refreshBaselineCache()
-        } catch (e) {
-          ctx.logger?.warn?.('dsh-multi-server-monitor: 基线计算失败 %s', String(e?.message || e))
-        }
+      // 基线缓存：每台主机各算各的，结果写进自己的 state.json。
+      // 远程主机同样要学自己的阈值，否则两台机器会共用一套推荐值。
+      try {
+        await refreshBaselineCache({
+          dataDir: rt.dataDir,
+          thresholds: rt.thresholds,
+        })
+      } catch (e) {
+        ctx.logger?.warn?.('dsh-multi-server-monitor: [%s] 基线计算失败 %s',
+          rt.entry.name, String(e?.message || e))
       }
 
       // 保留策略
@@ -785,9 +835,37 @@ export async function apply(ctx, config) {
   const beatSec = Math.min(intervalSec, ...hostList.hosts.filter((h) => h.kind === 'ssh')
     .map((h) => Math.max(30, Number(h.intervalSeconds) || remoteIntervalSec)), intervalSec)
 
+  // 拍子实际间隔：实测配置 60 秒却每 120 秒采一次，怀疑 ctx.timer.interval
+  // 的实际触发周期不是请求值。这里记录每拍的真实时刻，日志里一看就知道。
+  let lastBeatAt = 0
+  let beatCount = 0
+
   ctx.effect(() => {
-    const dispose = ctx.timer.interval(() => { schedulerTick().catch(() => {}) }, beatSec * 1000)
-    setTimeout(() => { schedulerTick().catch(() => {}) }, 1500)
+    ctx.logger?.info?.('dsh-multi-server-monitor: 调度器启动 拍子=%ds 主机=%s',
+      beatSec, hostList.hosts.map((h) => `${h.name}:${h.kind === 'local' ? intervalSec : (h.intervalSeconds || remoteIntervalSec)}s`).join(', '))
+    const dispose = ctx.timer.interval(() => {
+      const now = Date.now()
+      const since = lastBeatAt ? now - lastBeatAt : null
+      lastBeatAt = now
+      beatCount += 1
+      // 前 10 拍每拍都记，之后每 10 拍记一次，避免刷屏
+      if (beatCount <= 10 || beatCount % 10 === 0) {
+        ctx.logger?.info?.('dsh-multi-server-monitor: 拍子 #%d 实际间隔=%s 期望=%ds',
+          beatCount, since === null ? '首次' : `${Math.round(since / 100) / 10}s`, beatSec)
+      }
+      schedulerTick().catch(() => {})
+    }, beatSec * 1000)
+    // 启动后 1.5 秒先采一次；同时把 lastRunAt 记为此刻，
+    // 否则第一拍会认为「从未采过」再采一次，造成一次 60 秒的异常间隔。
+    setTimeout(() => {
+      // 启动后 1.5 秒先采一次。lastRunAt 记为「此刻 - 各自主机的间隔」，
+      // 这样第一拍（t=60）对每台主机都正好到点：
+      //   - 若记成此刻，60 秒的主机要等到第二拍才采（首采与第二采间隔 118 秒）
+      //   - 若记成 0，第一拍会重复采一次（间隔 58.5 秒）
+      const now = Date.now()
+      for (const rt of runtimes.values()) rt.lastRunAt = now - rt.intervalSec * 1000
+      schedulerTick().catch(() => {})
+    }, 1500)
     return dispose
   }, 'dsh-multi-server-monitor: collect loop')
 
@@ -808,7 +886,8 @@ export async function apply(ctx, config) {
           record: rt.lastRecord,
           error: rt.lastError,
           capabilities: rt.caps || rt.host.caps,
-          thresholds,
+          // 每台主机返回自己的阈值，看板据此显示与编辑
+          thresholds: await loadHostThresholds(rt.entry.name),
           thresholds_initialized: thresholdsInitialized,
           adaptive_note: adaptiveNote,
           host: rt.entry.label || rt.entry.name,
@@ -886,7 +965,11 @@ export async function apply(ctx, config) {
       path: `${ROUTE_PREFIX}/thresholds`,
       async handler(req, res) {
         if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
-        if (req.method === 'GET') return json(res, 200, { thresholds })
+        const url0 = new URL(req.url || '/', 'http://dsh.invalid')
+        const rt0 = runtimeOf(url0.searchParams.get('host') || '')
+        if (!rt0) return json(res, 404, { error: 'unknown-host' })
+        const hostTh = await loadHostThresholds(rt0.entry.name)
+        if (req.method === 'GET') return json(res, 200, { thresholds: hostTh, host: rt0.entry.name })
         if (req.method !== 'POST') return json(res, 405, { error: 'method-not-allowed' })
 
         let payload
@@ -901,7 +984,7 @@ export async function apply(ctx, config) {
         if (!updates || typeof updates !== 'object') {
           return json(res, 400, { error: 'thresholds is required' })
         }
-        const next = { ...thresholds }
+        const next = { ...hostTh }
         for (const [k, v] of Object.entries(updates)) {
           if (!(k in A.DEFAULT_THRESHOLDS)) continue
           const warn = v?.warn === '' || v?.warn === null ? null : Number(v?.warn)
@@ -913,9 +996,8 @@ export async function apply(ctx, config) {
           }
           next[k] = { warn, crit }
         }
-        thresholds = next
-        await writeFile(thresholdsPath, JSON.stringify(thresholds, null, 2), 'utf8')
-        return json(res, 200, { saved: Object.keys(updates), thresholds })
+        await saveHostThresholds(rt0.entry.name, next)
+        return json(res, 200, { saved: Object.keys(updates), thresholds: next, host: rt0.entry.name })
       },
     },
     {
@@ -923,7 +1005,12 @@ export async function apply(ctx, config) {
       async handler(req, res) {
         if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
         try {
-          return json(res, 200, await baselineView())
+          const url = new URL(req.url || '/', 'http://dsh.invalid')
+          const rt = runtimeOf(url.searchParams.get('host') || '')
+          if (!rt) return json(res, 404, { error: 'unknown-host' })
+          const th = await loadHostThresholds(rt.entry.name)
+          const view = await baselineView(rt.dataDir, th)
+          return json(res, 200, { ...view, host: rt.entry.name })
         } catch (e) {
           return json(res, 500, { error: String(e?.message || e) })
         }
@@ -937,14 +1024,18 @@ export async function apply(ctx, config) {
         const payload = await readJson(req)
         if (payload === INVALID) return json(res, 400, { error: 'invalid-json' })
         try {
-          const b = await baselineView()
+          const url = new URL(req.url || '/', 'http://dsh.invalid')
+          const rt = runtimeOf(url.searchParams.get('host') || '')
+          if (!rt) return json(res, 404, { error: 'unknown-host' })
+          const th = await loadHostThresholds(rt.entry.name)
+          const b = await baselineView(rt.dataDir, th)
           if (!b.result || !b.result.ready) {
             return json(res, 409, { error: b.result?.reason || '基线尚未就绪', ready: false })
           }
           const only = Array.isArray(payload?.keys) && payload.keys.length
             ? new Set(payload.keys)
             : null
-          const next = { ...thresholds }
+          const next = { ...th }
           const applied = []
           for (const [key, rec] of Object.entries(b.result.recommendations)) {
             if (only && !only.has(key)) continue
@@ -954,8 +1045,8 @@ export async function apply(ctx, config) {
           if (applied.length === 0) {
             return json(res, 400, { error: '没有可应用的推荐项' })
           }
-          thresholds = next
-          await writeFile(thresholdsPath, JSON.stringify(thresholds, null, 2), 'utf8')
+          // 写进该主机自己的阈值文件，不覆盖其他主机
+          await saveHostThresholds(rt.entry.name, next)
           await updateBaseline((bs) => {
             // 方案 A：单项应用不改变状态，用户可以从推荐表继续应用其他项。
             // 只有把全部推荐项都应用完，才把状态转为 applied。
@@ -971,9 +1062,14 @@ export async function apply(ctx, config) {
             // 清掉让下次查询按新阈值重算。
             bs.result = null
             bs.lastComputedAt = null
+          }, rt.dataDir)
+          await A.appendLog(rt.dataDir, `${new Date().toISOString()}  BASELINE-APPLY  ${applied.length} 项`)
+          return json(res, 200, {
+            applied,
+            thresholds: next,
+            baseline: await baselineView(rt.dataDir, next),
+            host: rt.entry.name,
           })
-          await A.appendLog(localDataDir, `${new Date().toISOString()}  BASELINE-APPLY  ${applied.length} 项`)
-          return json(res, 200, { applied, thresholds, baseline: await baselineView() })
         } catch (e) {
           return json(res, 500, { error: String(e?.message || e) })
         }
@@ -985,7 +1081,11 @@ export async function apply(ctx, config) {
         if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
         if (req.method !== 'POST') return json(res, 405, { error: 'method-not-allowed' })
         try {
-          // 以「现在」为新起点重新采 24 小时；旧结果作废
+          const url = new URL(req.url || '/', 'http://dsh.invalid')
+          const rt = runtimeOf(url.searchParams.get('host') || '')
+          if (!rt) return json(res, 404, { error: 'unknown-host' })
+          // 以「现在」为新起点重新采 24 小时；旧结果作废。
+          // 只动这一台主机：每台主机有自己的 state.json。
           await updateBaseline((bs) => {
             bs.startAt = Date.now()
             bs.status = 'collecting'
@@ -993,9 +1093,10 @@ export async function apply(ctx, config) {
             bs.appliedAt = null
             bs.appliedKeys = null
             bs.lastComputedAt = null
-          })
-          await A.appendLog(localDataDir, `${new Date().toISOString()}  BASELINE-RESTART`)
-          return json(res, 200, { baseline: await baselineView() })
+          }, rt.dataDir)
+          await A.appendLog(rt.dataDir, `${new Date().toISOString()}  BASELINE-RESTART`)
+          const th = await loadHostThresholds(rt.entry.name)
+          return json(res, 200, { baseline: await baselineView(rt.dataDir, th), host: rt.entry.name })
         } catch (e) {
           return json(res, 500, { error: String(e?.message || e) })
         }
@@ -1007,9 +1108,13 @@ export async function apply(ctx, config) {
         if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
         if (req.method !== 'POST') return json(res, 405, { error: 'method-not-allowed' })
         try {
-          await updateBaseline((bs) => { bs.status = 'dismissed' })
-          await A.appendLog(localDataDir, `${new Date().toISOString()}  BASELINE-DISMISS`)
-          return json(res, 200, { baseline: await baselineView() })
+          const url = new URL(req.url || '/', 'http://dsh.invalid')
+          const rt = runtimeOf(url.searchParams.get('host') || '')
+          if (!rt) return json(res, 404, { error: 'unknown-host' })
+          await updateBaseline((bs) => { bs.status = 'dismissed' }, rt.dataDir)
+          await A.appendLog(rt.dataDir, `${new Date().toISOString()}  BASELINE-DISMISS`)
+          const th = await loadHostThresholds(rt.entry.name)
+          return json(res, 200, { baseline: await baselineView(rt.dataDir, th), host: rt.entry.name })
         } catch (e) {
           return json(res, 500, { error: String(e?.message || e) })
         }

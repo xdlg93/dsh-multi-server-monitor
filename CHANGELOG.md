@@ -4,6 +4,25 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.1.6
+
+### Fixed
+
+- Sampling ran at twice the configured interval. A host configured for 60
+  seconds sampled every 120; one configured for 180 sampled every 240. The
+  scheduler recorded the sample start time, then the collector recorded it
+  again when the sample finished, so the next beat always looked too early and
+  was skipped. The collector no longer touches that timestamp.
+- The first sample after start no longer doubles up. The start time is aligned
+  one interval back, so the first beat lands exactly on schedule instead of
+  sampling twice or waiting two beats.
+
+### Added
+
+- Each scheduler beat logs its real interval next to the requested one, for the
+  first ten beats and every tenth after that. This is what made the doubled
+  interval visible.
+
 ## 0.1.5
 
 ### Fixed

@@ -676,7 +676,7 @@ window.__ModuleLoader__.load({
      * 基线未满 24 小时时只显示进度；满了才显示推荐值与应用按钮。
      * 绝不自动应用——用户不知道阈值什么时候变的，出问题时对不上号。
      */
-    function BaselineBanner({ t, onApplied }) {
+    function BaselineBanner({ t, host, onApplied }) {
       const [data, setData] = React.useState(null)
       const [status, setStatus] = React.useState('')
       const [busy, setBusy] = React.useState(false)
@@ -685,23 +685,25 @@ window.__ModuleLoader__.load({
       // 从后端 appliedKeys 初始化，重新采集后由后端清空。
       const [appliedKeys, setAppliedKeys] = React.useState(new Set())
 
+      // 基线按主机独立：切换主机必须重新拉取，否则会看到上一台的进度
+      const q = host ? `?host=${encodeURIComponent(host)}` : ''
       const load = React.useCallback(async () => {
         try {
-          const r = await fetch(API + '/baseline', { credentials: 'same-origin' })
+          const r = await fetch(API + '/baseline' + q, { credentials: 'same-origin' })
           const d = await r.json()
           setData(d)
           if (Array.isArray(d?.appliedKeys)) setAppliedKeys(new Set(d.appliedKeys))
         } catch {
           // 读不到保持原样
         }
-      }, [])
+      }, [q])
 
       React.useEffect(() => { load() }, [load])
 
       const call = async (path, body) => {
         setBusy(true)
         try {
-          const r = await fetch(API + path, {
+          const r = await fetch(API + path + q, {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'content-type': 'application/json' },
@@ -961,7 +963,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ThresholdEditor({ thresholds, onSave, t, intervalSec, note }) {
+    function ThresholdEditor({ thresholds, onSave, t, intervalSec, note, host }) {
       const [draft, setDraft] = React.useState({})
       const [status, setStatus] = React.useState('')
       React.useEffect(() => { setDraft(thresholds || {}) }, [thresholds])
@@ -1395,7 +1397,8 @@ window.__ModuleLoader__.load({
       }
 
       const saveThresholds = async (thresholds) => {
-        const r = await fetch(`${API}/thresholds`, {
+        const q = host ? `?host=${encodeURIComponent(host)}` : ''
+        const r = await fetch(`${API}/thresholds` + q, {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'content-type': 'application/json' },
@@ -1622,9 +1625,10 @@ window.__ModuleLoader__.load({
           t,
         }),
 
-        h(BaselineBanner, { t, onApplied: () => setTick((x) => x + 1) }),
+        h(BaselineBanner, { t, host, onApplied: () => setTick((x) => x + 1) }),
 
         h(ThresholdEditor, {
+          host,
           thresholds: data.thresholds,
           onSave: saveThresholds,
           t,

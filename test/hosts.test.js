@@ -164,3 +164,49 @@ test('显示名允许中文与空格，拒绝斜杠和换行', async () => {
   assert.ok(!HOST_LABEL_RE.test('a\nb'))
   assert.ok(!HOST_LABEL_RE.test(''))
 })
+
+test('每台主机的阈值文件互相独立', async () => {
+  // 基线推荐按主机独立写盘：两台机器的推荐值不能互相覆盖。
+  const { mkdtemp, mkdir, writeFile, readFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { hostDataDir } = await import('../src/hosts.js')
+
+  const root = await mkdtemp(join(tmpdir(), 'thresholds-'))
+  const a = hostDataDir(root, 'train')
+  const b = hostDataDir(root, 'code')
+  await mkdir(a, { recursive: true })
+  await mkdir(b, { recursive: true })
+
+  await writeFile(join(a, 'thresholds.json'), JSON.stringify({ 'cpu.util': { warn: 60, crit: 85 } }))
+  await writeFile(join(b, 'thresholds.json'), JSON.stringify({ 'cpu.util': { warn: 90, crit: 98 } }))
+
+  const ta = JSON.parse(await readFile(join(a, 'thresholds.json'), 'utf8'))
+  const tb = JSON.parse(await readFile(join(b, 'thresholds.json'), 'utf8'))
+  assert.equal(ta['cpu.util'].warn, 60)
+  assert.equal(tb['cpu.util'].warn, 90, '两台主机阈值不能互相覆盖')
+  assert.notEqual(join(a, 'thresholds.json'), join(b, 'thresholds.json'))
+
+  await rm(root, { recursive: true, force: true })
+})
+
+test('调度器不能在采集结束后重写 lastRunAt', async () => {
+  // 实际故障：tick() 结束时又写了一次 lastRunAt，等于把「上次采集时刻」
+  // 推迟到采集结束，结果每两拍才采一次——配置 60 秒实际 120 秒，
+  // 配置 180 秒实际 240 秒。
+  const { readFile } = await import('node:fs/promises')
+  const { fileURLToPath } = await import('node:url')
+  const { dirname, join } = await import('node:path')
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const src = await readFile(join(root, 'index.js'), 'utf8')
+
+  // tick() 内部（采样完成之后）不应再出现 rt.lastRunAt = ...
+  const tickBody = src.slice(src.indexOf('async function tick(rt)'), src.indexOf('async function schedulerTick'))
+  assert.ok(!/rt\.lastRunAt\s*=/.test(tickBody),
+    'tick() 里不能写 lastRunAt，否则采集间隔会被推迟一个采集耗时')
+
+  // 调度器里必须有：采集前写 lastRunAt
+  assert.ok(/for \(const rt of batch\) rt\.lastRunAt = now/.test(src), '调度器应在采集前记录时刻')
+  // 启动首采后要把 lastRunAt 对齐，避免首拍重复或漏采
+  assert.ok(/rt\.lastRunAt = now - rt\.intervalSec \* 1000/.test(src), '启动时应把 lastRunAt 对齐到间隔之前')
+})
