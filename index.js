@@ -897,7 +897,11 @@ export async function apply(ctx, config) {
           thresholds: await loadHostThresholds(rt.entry.name),
           thresholds_initialized: thresholdsInitialized,
           adaptive_note: adaptiveNote,
-          host: rt.entry.label || rt.entry.name,
+          // host 必须是内部名：前端拿它去请求 /trend、/baseline、/thresholds，
+          // 这些路由用 runtimes.get(name) 查表，key 是目录名而不是显示名。
+          // 显示名单独给 host_label，界面展示用它。
+          host: rt.entry.name,
+          host_label: rt.entry.label || rt.entry.name,
           host_kind: rt.entry.kind,
           hosts: hostSummaryList(),
           interval_seconds: rt.intervalSec,

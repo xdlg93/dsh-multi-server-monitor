@@ -1578,6 +1578,7 @@ window.__ModuleLoader__.load({
             setLoadError('')
             if (Array.isArray(d.hosts)) setHosts(d.hosts)
             // 服务端返回实际使用的主机名（未指定时是本机），据此同步选中项
+            // d.host 是内部名（目录名），所有按主机取数的接口都用它
             if (!host && d.host) setHost(d.host)
           } catch (e) {
             if (alive) setLoadError(String(e?.message ?? e))
@@ -1690,7 +1691,7 @@ window.__ModuleLoader__.load({
         h('div', { style: S.header },
           h('div', { style: S.h1 }, t('title')),
           h('div', { style: S.sub }, t('subtitle', { sec: intervalSec })),
-          h('div', { style: S.sub }, `${rec.host} · ${rec.ncpu} ${t('cores')}`),
+          h('div', { style: S.sub }, `${data.host_label || rec.host} · ${rec.ncpu} ${t('cores')}`),
           h('button', {
             style: { ...S.btn, marginLeft: 'auto', opacity: refreshing ? 0.6 : 1 },
             disabled: refreshing,
@@ -1715,7 +1716,8 @@ window.__ModuleLoader__.load({
         hosts.length > 0
           ? h(HostSwitcher, {
             hosts,
-            current: host || rec.host,
+            // 切换器比较的是内部名，host 状态里存的就是它
+            current: host || data.host,
             onSelect: selectHost,
             // 正在编辑时点「添加主机」：清掉编辑对象并强制打开空白表单，
             // 而不是把表单关掉（之前的 toggle 在编辑态下表现为「点一下就没」）
@@ -1735,7 +1737,8 @@ window.__ModuleLoader__.load({
         hosts.length > 0
           ? h(HostOverview, {
             hosts,
-            current: host || rec.host,
+            // 切换器比较的是内部名，host 状态里存的就是它
+            current: host || data.host,
             onSelect: selectHost,
             // 点删除只进入待确认状态，确认后才真正删除
             onManage: (name) => setPendingRemove(hosts.find((h) => h.name === name) || null),

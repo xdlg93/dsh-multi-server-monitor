@@ -243,3 +243,20 @@ test('基线缓存重算必须带上主机目录', async () => {
   assert.ok(!/refreshBaselineCache\(\{ force: true \}\)/.test(src),
     '不能有无参数的 force 刷新')
 })
+
+test('summary 的 host 字段必须是内部名，不能是显示名', async () => {
+  // 实际故障：改名后 summary.host 返回了显示名 train，
+  // 前端拿它请求 /trend，后端 runtimes.get('train') 查不到，返回 404。
+  // 所有按主机取数的接口都受这个影响。
+  const { readFile } = await import('node:fs/promises')
+  const { fileURLToPath } = await import('node:url')
+  const { dirname, join } = await import('node:path')
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const src = await readFile(join(root, 'index.js'), 'utf8')
+
+  assert.ok(/host: rt\.entry\.name,/.test(src), 'summary.host 必须是内部名')
+  assert.ok(/host_label: rt\.entry\.label \|\| rt\.entry\.name/.test(src), '显示名单独给 host_label')
+  // 只检查 summary 路由体内，采集记录里的 host 用显示名是有意的（推送正文要好看）
+  const summaryRoute = src.slice(src.indexOf("path: `${ROUTE_PREFIX}/summary`"), src.indexOf("path: `${ROUTE_PREFIX}/refresh`"))
+  assert.ok(!/host: rt\.entry\.label/.test(summaryRoute), 'summary.host 不能返回显示名')
+})
