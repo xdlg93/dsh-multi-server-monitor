@@ -54,6 +54,9 @@ test('所有阈值都满足 crit >= warn', () => {
       for (const hasGpu of [true, false]) {
         const th = adaptiveThresholds({ ncpu, memTotalBytes: gb * GB, hasGpu })
         for (const [k, v] of Object.entries(th)) {
+          // crit 为 null 表示「没有严重级别」，只到 warning 为止，
+          // 例如 RAID 重建中：它是状态不是程度，不需要分级。
+          if (v.crit === null) continue
           assert.ok(v.crit >= v.warn, `${ncpu}核/${gb}G/${hasGpu} 的 ${k}: crit ${v.crit} < warn ${v.warn}`)
         }
       }

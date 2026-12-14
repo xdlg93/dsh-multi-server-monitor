@@ -210,3 +210,36 @@ test('调度器不能在采集结束后重写 lastRunAt', async () => {
   // 启动首采后要把 lastRunAt 对齐，避免首拍重复或漏采
   assert.ok(/rt\.lastRunAt = now - rt\.intervalSec \* 1000/.test(src), '启动时应把 lastRunAt 对齐到间隔之前')
 })
+
+test('runtimeOf 查不到主机时不能回退到本机', async () => {
+  // 实际故障：查 code 的基线拿到的是 ps 的数据。
+  // 原因之一是 runtimeOf 在查不到时静默返回本机，
+  // 主机名打错也会悄悄显示另一台的数据。
+  const { readFile } = await import('node:fs/promises')
+  const { fileURLToPath } = await import('node:url')
+  const { dirname, join } = await import('node:path')
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const src = await readFile(join(root, 'index.js'), 'utf8')
+
+  const fn = src.slice(src.indexOf('function runtimeOf(name)'), src.indexOf('function hostSummaryList'))
+  assert.ok(/return runtimes\.get\(name\) \|\| null/.test(fn), '传了名字查不到必须是 null')
+  assert.ok(!/runtimes\.get\(name\) \|\| runtimes\.get\(localEntry\.name\)/.test(fn),
+    '不能回退到本机')
+})
+
+test('基线缓存重算必须带上主机目录', async () => {
+  // 实际故障：baselineView 的缓存分支调用 refreshBaselineCache() 与 loadBaseline()
+  // 都没传 dir，默认是 localDataDir，于是查 code 时重算并返回了 ps 的数据。
+  const { readFile } = await import('node:fs/promises')
+  const { fileURLToPath } = await import('node:url')
+  const { dirname, join } = await import('node:path')
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const src = await readFile(join(root, 'index.js'), 'utf8')
+
+  assert.ok(/refreshBaselineCache\(\{ force: true, dataDir: dir, thresholds: hostThresholds \}\)/.test(src),
+    '缓存重算要显式传 dataDir 与阈值')
+  assert.ok(/const fresh = await loadBaseline\(dir\)/.test(src), '重读要带上 dir')
+  // 不允许出现无参数的 force 刷新（会落到本机）
+  assert.ok(!/refreshBaselineCache\(\{ force: true \}\)/.test(src),
+    '不能有无参数的 force 刷新')
+})

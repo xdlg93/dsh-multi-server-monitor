@@ -8,7 +8,9 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const { Context } = await import('/home/xdl/DSH/deepseek-harness/vendor/cordis/lib/index.js')
+// 宿主路径会随安装位置变化，从环境变量或默认位置找，找不到就跳过
+const HARNESS = process.env.DSH_HARNESS_ROOT || '/mnt/sda/xdl/DSH/deepseek-harness'
+const { Context } = await import(`${HARNESS}/vendor/cordis/lib/index.js`)
   .catch(() => ({ Context: null }))
 if (!Context) {
   console.log('跳过：找不到 DSH 的 cordis，冒烟检查需要真实宿主环境')

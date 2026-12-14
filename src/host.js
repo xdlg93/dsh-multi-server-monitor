@@ -97,9 +97,15 @@ export async function probeLocalCapabilities() {
     if (m) memTotalBytes = Number(m[1]) * 1024
   }
 
+  // RAID 探测：有没有控制器、有没有 storcli。两者都查一次，
+  // 因为「有控制器但没工具」时要在界面上给安装入口。
+  const { probeRaid } = await import('./raid.js')
+  const raid = await probeRaid(host)
+
   return {
     nvidia: Boolean(nvidiaBin && nvidiaBin.trim()),
     docker: Boolean(dockerBin && dockerBin.trim()),
+    raid,
     cgroup_v2: existsSync('/sys/fs/cgroup/cgroup.controllers'),
     psi: existsSync('/proc/pressure/memory'),
     ncpu: cpus().length,

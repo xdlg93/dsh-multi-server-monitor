@@ -109,6 +109,20 @@ window.__ModuleLoader__.load({
       diskNone: '没有可用的挂载点',
       diskDetail: '{n} 块盘 · {used} / {total} · 余 {free} · inode {inode}%',
       diskWorst: '最满 {mount} {pct}%',
+      raidTitle: 'RAID 健康',
+      raidHealthy: '正常',
+      raidDegraded: '异常',
+      raidNoTool: '未安装管理工具',
+      raidController: '检测到控制器：{name}',
+      raidInstallHint: '安装 storcli 后可监控物理盘状态、重建进度与电池健康。插件不会自动安装。',
+      raidDownload: '下载 storcli',
+      raidNoData: '暂无 RAID 数据（本轮采集未返回）',
+      raidControllerLabel: '控制器',
+      raidVd: '虚拟盘',
+      raidPd: '物理盘在线',
+      raidRebuild: '重建进度',
+      raidBbu: '电池',
+      raidTemp: '温度',
       baselineCollecting: '基线采集中',
       baselineReady: '基线采集完成',
       baselineAppliedTitle: '基线已应用',
@@ -243,6 +257,20 @@ window.__ModuleLoader__.load({
       diskNone: 'No mounted filesystem',
       diskDetail: '{n} disks · {used} / {total} · {free} free · inode {inode}%',
       diskWorst: 'fullest {mount} {pct}%',
+      raidTitle: 'RAID health',
+      raidHealthy: 'Healthy',
+      raidDegraded: 'Degraded',
+      raidNoTool: 'management tool not installed',
+      raidController: 'Controller: {name}',
+      raidInstallHint: 'Install storcli to monitor physical drive state, rebuild progress and battery health. The plugin never installs it for you.',
+      raidDownload: 'Download storcli',
+      raidNoData: 'No RAID data from the last sample',
+      raidControllerLabel: 'Controller',
+      raidVd: 'Virtual drive',
+      raidPd: 'Drives online',
+      raidRebuild: 'Rebuilding',
+      raidBbu: 'Battery',
+      raidTemp: 'Temp',
       baselineCollecting: 'Collecting baseline',
       baselineReady: 'Baseline ready',
       baselineAppliedTitle: 'Baseline applied',
@@ -423,16 +451,143 @@ window.__ModuleLoader__.load({
         + `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
     }
 
-    function Card({ label, value, unit, detail, pct, tone, sub, title }) {
+    function Card({ label, value, unit, detail, pct, tone, sub, subTone, title }) {
       return h('div', { style: S.card, title: title || undefined },
         h('div', { style: S.cardLabel }, label),
         h('div', { style: S.big }, value,
           unit ? h('span', { style: { fontSize: '13px', opacity: 0.6 } }, ` ${unit}`) : null),
         pct !== undefined ? h('div', { style: S.bar }, h('div', { style: S.barFill(pct, tone) })) : null,
         detail ? h('div', { style: S.small }, detail) : null,
-        sub ? h('div', { style: { fontSize: '11px', color: '#c07f18', marginTop: '3px' } }, sub) : null,
+        sub
+          ? h('div', {
+            style: {
+              fontSize: '11px', marginTop: '3px',
+              color: subTone === 'warn' ? '#c07f18' : 'inherit',
+              opacity: subTone === 'warn' ? 1 : 0.6,
+            },
+          }, sub)
+          : null,
       )
     }
+
+    /**
+     * 磁盘明细小卡片：每个挂载点一张，放进实时概览。
+     *
+     * 与概览里的「磁盘」合计卡并列，回答「具体哪块盘」。
+     * 只显示主挂载点（同盘 bind mount 与 <0.1% 的小分区已过滤）。
+     */
+    function DiskMiniCards({ disks, t }) {
+      const valid = (disks || []).filter((d) => d.used_pct !== null && d.used_pct !== undefined)
+      const byDev = new Map()
+      for (const d of valid) {
+        const key = d.block_dev || d.dev || d.mount
+        const prev = byDev.get(key)
+        if (!prev || d.mount.length < prev.mount.length) byDev.set(key, d)
+      }
+      const rows = [...byDev.values()]
+        .filter((d) => !d.minor)
+        .sort((a, b) => (b.used_pct ?? 0) - (a.used_pct ?? 0))
+      if (rows.length === 0) return []
+
+      const human = (bytes) => {
+        const n = Number(bytes) || 0
+        const g = n / 2 ** 30
+        if (g >= 1024) return `${(g / 1024).toFixed(1)} TiB`
+        if (g >= 1) return `${g.toFixed(0)} GiB`
+        return `${(n / 2 ** 20).toFixed(0)} MiB`
+      }
+
+      return rows.map((d) => h(Card, {
+        key: d.mount,
+        label: d.mount,
+        value: fmt(d.used_pct, d.used_pct < 10 ? 2 : 1),
+        unit: '%',
+        pct: d.used_pct,
+        tone: (d.used_pct ?? 0) >= 85 ? '#d64545' : (d.used_pct ?? 0) >= 70 ? '#c07f18' : undefined,
+        // 容量与已用都给出：百分比会掩盖绝对量，
+        // 28 TiB 的盘 1.58% 其实是 445 GiB
+        detail: `${human(d.used_bytes)} / ${human(d.total_bytes)}`,
+      }))
+    }
+
+    /**
+     * RAID 卡片。
+     *
+     * 三种状态：
+     *   1. 没有 RAID 控制器 → 不渲染（普通用户看不到任何东西）
+     *   2. 有控制器但没有 storcli → 显示「安装」按钮，点了给出安装命令
+     *   3. 有数据 → 显示虚拟盘状态、物理盘在线数、电池、温度
+     *
+     * 不自动安装：安装需要 root，而且不同厂商的包不一样，
+     * 让用户看到命令自己决定更安全。
+     */
+    function RaidCard({ raid, probe, t }) {
+      if (!probe?.controller) return null
+
+      // 有控制器但没工具
+      if (!probe.tool) {
+        return h('div', { style: S.panel },
+          h('div', { style: S.panelHeader },
+            h('div', { style: S.sectionTitle }, t('raidTitle')),
+            h('span', { style: { ...S.small, marginLeft: '8px' } }, t('raidNoTool'))),
+          h('div', { style: S.small }, t('raidController', { name: probe.controller })),
+          h('div', { style: { ...S.small, marginTop: '4px' } }, t('raidInstallHint')),
+          h('div', { style: { display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' } },
+            h('a', {
+              href: 'https://www.broadcom.com/support/download-search?pg=&pf=&pn=&po=&pa=&dk=storcli',
+              target: '_blank', rel: 'noreferrer',
+              style: { ...S.btn, textDecoration: 'none', display: 'inline-block' },
+            }, t('raidDownload')),
+            h('code', {
+              style: {
+                ...S.small, padding: '4px 8px', borderRadius: '4px',
+                background: 'rgba(128,128,128,.12)', fontFamily: 'monospace',
+              },
+            }, 'sudo apt install storcli  # 或解压官方包后运行 ./install.sh')),
+        )
+      }
+
+      if (!raid) {
+        return h('div', { style: S.panel },
+          h('div', { style: S.panelHeader },
+            h('div', { style: S.sectionTitle }, t('raidTitle'))),
+          h('div', { style: S.small }, t('raidNoData')))
+      }
+
+      const vd = (raid.vds || [])[0]
+      const bad = (raid.vds || []).filter((v) => v.state && v.state !== 'Optimal')
+      const pd = raid.physical || {}
+      const okState = bad.length === 0 && (pd.failed || 0) === 0
+
+      const cell = (label, value, tone) => h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+        h('div', { style: { ...S.small, opacity: 0.6 } }, label),
+        h('div', { style: { fontSize: '13px', fontWeight: 600, color: tone } }, value))
+
+      return h('div', { style: S.panel },
+        h('div', { style: S.panelHeader },
+          h('div', { style: S.sectionTitle }, t('raidTitle')),
+          h('span', {
+            style: {
+              marginLeft: '8px', fontSize: '11px', padding: '1px 8px', borderRadius: '4px',
+              background: okState ? 'rgba(34,197,94,.15)' : 'rgba(214,69,69,.15)',
+              color: okState ? '#22c55e' : '#d64545', fontWeight: 600,
+            },
+          }, okState ? t('raidHealthy') : t('raidDegraded'))),
+        h('div', { style: { display: 'flex', gap: '24px', flexWrap: 'wrap' } },
+          cell(t('raidControllerLabel'), raid.controller || probe.controller),
+          cell(t('raidVd'), vd ? vd.state : '—', bad.length ? '#d64545' : undefined),
+          cell(t('raidPd'),
+            `${pd.online ?? '—'} / ${pd.total ?? '—'}`,
+            (pd.failed || 0) > 0 ? '#d64545' : undefined),
+          pd.rebuild_pct !== null && pd.rebuild_pct !== undefined
+            ? cell(t('raidRebuild'), `${pd.rebuild_pct}%`, '#c07f18') : null,
+          raid.bbu ? cell(t('raidBbu'), raid.bbu, raid.bbu === 'Optimal' ? undefined : '#c07f18') : null,
+          raid.temp_c !== null && raid.temp_c !== undefined
+            ? cell(t('raidTemp'), `${raid.temp_c}°C`, raid.temp_c >= 60 ? '#c07f18' : undefined) : null,
+        ),
+      )
+    }
+
 
     /**
      * 磁盘卡片：合并成一张，与 CPU/内存/网络并列。
@@ -450,6 +605,7 @@ window.__ModuleLoader__.load({
       // 按块设备去重：/、/tmp、/var/tmp 往往是同一个分区（/dev/nvme0n1p2），
       // 直接求和会把同一块盘算好几遍，总容量严重虚高（本机实测 51.9T vs 实际 33T）。
       // 同一块盘有多个挂载点时，只保留路径最短的那个（通常就是根挂载点）。
+      // 小的辅助分区（EFI、<1 GiB）不计入「几块盘」的计数，但仍参与容量合计。
       const byDev = new Map()
       for (const d of valid) {
         const key = d.block_dev || d.dev || d.mount
@@ -457,6 +613,7 @@ window.__ModuleLoader__.load({
         if (!prev || d.mount.length < prev.mount.length) byDev.set(key, d)
       }
       const uniq = [...byDev.values()]
+      const major = uniq.filter((d) => !d.minor)
 
       // 合计口径：所有不同块设备的已用 / 总容量
       const totalBytes = uniq.reduce((a, d) => a + (d.total_bytes || 0), 0)
@@ -485,16 +642,16 @@ window.__ModuleLoader__.load({
         pct: usedPct,
         tone: usedPct > 85 ? '#d64545' : usedPct > 70 ? '#c07f18' : undefined,
         detail: t('diskDetail', {
-          n: uniq.length,
+          n: major.length,
           used: human(usedBytes),
           total: human(totalBytes),
           free: human(availBytes),
           inode: inodeMax ? fmt(inodeMax, 1) : '—',
         }),
-        // 单盘告警：合计健康但某块盘偏高时，用副标题提示
-        sub: worst.used_pct >= 70
-          ? t('diskWorst', { mount: worst.mount, pct: fmt(worst.used_pct, 1) })
-          : null,
+        // 最满的单盘始终显示：合计 6% 很健康，但某块盘 60% 时
+        // 只看合计会漏掉单盘写满的风险。达到 70% 才用告警色。
+        sub: t('diskWorst', { mount: worst.mount, pct: fmt(worst.used_pct, 1) }),
+        subTone: worst.used_pct >= 70 ? 'warn' : 'muted',
       })
     }
 
@@ -1627,6 +1784,11 @@ window.__ModuleLoader__.load({
               title: `${t('memAttrHint')} ${fmt(memUsedPct, 1)}%（${fmt(memAttrBytes / 2 ** 30, 1)} GiB）`,
             }),
             h(DiskCard, { disks: rec.disks || [], t }),
+            // 注意：这里必须是「组件调用」而不是「组件元素 + 展开」。
+            // h(DiskMiniCards, ...) 返回的是单个 React 元素，对它做展开会抛
+            // "Spread syntax requires ...iterable to be a function"，
+            // 整个 Panel 渲染失败，表现为点插件后右侧空白。
+            ...DiskMiniCards({ disks: rec.disks || [], t }),
           ),
           gpus.length > 0 ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
             h('div', { style: S.subTitle }, t('gpu')),
@@ -1639,6 +1801,8 @@ window.__ModuleLoader__.load({
             }))),
           ) : null,
         ),
+
+        h(RaidCard, { raid: rec.raid, probe: data.capabilities?.raid, t }),
 
         h(TrendSection, { t, thresholds: data.thresholds, host }),
 
@@ -1975,7 +2139,7 @@ window.__ModuleLoader__.load({
       const [hover, setHover] = React.useState(null)
       const [loading, setLoading] = React.useState(false)
 
-      // 趋势图只在本机有基线；远程主机的数据目录还没接进基线链路
+      // 趋势按主机取数：切换主机要重新拉，否则会显示上一台的曲线
       const load = React.useCallback(async (rng) => {
         setLoading(true)
         try {

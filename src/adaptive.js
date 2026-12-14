@@ -73,6 +73,13 @@ export function adaptiveThresholds(spec = {}) {
     'gpu.util': { warn: 95, crit: 100 },
     'gpu.temp': { warn: 80, crit: 88 },
     'gpu.power_pct': { warn: 95, crit: 100 },
+
+    // RAID 健康：与机器规模无关，没有控制器时这些键不起作用。
+    // 降级和坏盘任意值即严重，重建与温度用 warning。
+    'raid.vd_degraded': { warn: 1, crit: 1 },
+    'raid.pd_failed': { warn: 1, crit: 1 },
+    'raid.rebuild_active': { warn: 1, crit: null },
+    'raid.temp': { warn: 60, crit: 75 },
   }
 }
 

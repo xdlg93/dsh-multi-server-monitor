@@ -11,6 +11,7 @@
 
 import * as C from './collector.js'
 import * as A from './attribute.js'
+import { readRaid } from './raid.js'
 
 export class Sampler {
   /**
@@ -99,6 +100,10 @@ export class Sampler {
       gpuAttr = A.attributeGpu(gp, pmon, gpus, cgroups, pidUnits)
     }
 
+    // RAID 健康：只有探测到控制器且装了 storcli 才会真的执行命令，
+    // 没有就返回 null，不影响其他指标。
+    const raid = await readRaid(host, this.cap.raid).catch(() => null)
+
     const containers = this.cap.docker ? await A.listContainers(host) : []
     A.resolveContainerNames([cpuAttr.units, memAttr, gpuAttr], containers)
 
@@ -150,6 +155,7 @@ export class Sampler {
         mem_units: memAttr,
         gpu_units: gpuAttr,
       },
+      raid,
       containers: containers.map((c) => ({ name: c.name, image: c.image, status: c.status })),
       capabilities: this.cap,
     }

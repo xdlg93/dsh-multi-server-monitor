@@ -327,9 +327,12 @@ export async function apply(ctx, config) {
       return { ...bs, result: bs.result }
     }
     if (bs.result && bs.result.algo_version === BASELINE_ALGO_VERSION) {
-      // 过期缓存：重算一次再返回
-      await refreshBaselineCache({ force: true })
-      const fresh = await loadBaseline()
+      // 过期缓存：重算一次再返回。
+      // 必须显式传 dir 与阈值：这两个函数的默认参数是 localDataDir，
+      // 漏传会让查远程主机时重算并返回本机的数据（实测踩到过：
+      // 查 code 拿到的是 ps 的 startAt 与样本数）。
+      await refreshBaselineCache({ force: true, dataDir: dir, thresholds: hostThresholds })
+      const fresh = await loadBaseline(dir)
       return { ...fresh, result: fresh.result }
     }
     const result = await computeBaseline({
@@ -400,7 +403,8 @@ export async function apply(ctx, config) {
       // 本机沿用根目录的 thresholds.json，保持与旧版本一致
       return thresholds
     }
-    if (hostThresholdCache.has(name)) return hostThresholdCache.get(name)
+    // 每次都从磁盘读：文件可能被外部编辑，缓存会让看板显示旧值。
+    // 这个调用每轮采集一次，代价可忽略。
     let merged = { ...thresholds }
     try {
       const raw = JSON.parse(await readFile(hostThresholdsPath(name), 'utf8'))
@@ -519,7 +523,10 @@ export async function apply(ctx, config) {
   }
 
   function runtimeOf(name) {
-    return runtimes.get(name) || runtimes.get(localEntry.name) || null
+    // 传了主机名就必须精确匹配：查不到返回 null 让路由回 404。
+    // 回退到本机是最危险的行为——主机名打错时会悄悄显示另一台的数据。
+    if (!name) return runtimes.get(localEntry.name) || null
+    return runtimes.get(name) || null
   }
 
   /**
@@ -919,7 +926,16 @@ export async function apply(ctx, config) {
           // 立即跑一次完整采集（快照 + 窗口 + 差分 + 告警判定），
           // 而不是只把内存里的最新记录再返回一遍。
           await schedulerTick(targets)
-          if (!which) await refreshBaselineCache({ force: true }).catch(() => {})
+          // 刷新后重算基线：指定主机就只算那一台，不指定就把所有主机各算一遍
+          for (const name of (which ? [which] : [...runtimes.keys()])) {
+            const target = runtimes.get(name)
+            if (!target) continue
+            await refreshBaselineCache({
+              force: true,
+              dataDir: target.dataDir,
+              thresholds: await loadHostThresholds(target.entry.name),
+            }).catch(() => {})
+          }
           const after = runtimeOf(which || '')
           return json(res, 200, {
             ok: Boolean(after?.lastRecord),

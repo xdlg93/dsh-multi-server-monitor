@@ -68,4 +68,13 @@ const used = new Set([...src.matchAll(/\bt\('([A-Za-z0-9_]+)'/g)].map((m) => m[1
 const missZh = [...used].filter((k) => !zhK.includes(k))
 const missEn = zhK.filter((k) => !enK.includes(k))
 console.log(`${missZh.length + missEn.length ? 'FAIL' : 'PASS'}  文案键完整（缺失 zh=${JSON.stringify(missZh)} en=${JSON.stringify(missEn)}）`)
+// 组件必须返回可展开的数组，不能返回 React 元素再展开
+{
+  const spread = src.match(/\.\.\.\s*h\(([A-Z]\w+)/g) || []
+  console.log(`${spread.length === 0 ? 'PASS' : 'FAIL'}  没有对组件元素做展开（${spread.join(', ') || '无'}）`)
+  const calls = (src.match(/\.\.\.([A-Z]\w+)\(\{/g) || []).map((m) => m.slice(3, -2))
+  console.log(`      直接调用组件函数的处: ${calls.join(', ') || '无'}`)
+  if (spread.length) process.exitCode = 1
+}
+
 process.exit(bad + missZh.length + missEn.length ? 1 : 0)

@@ -211,6 +211,12 @@ function diskRecord(mount, dev, fstype, st) {
     inode_pct: st.files > 0
       ? Math.round((st.files - st.ffree) * 10000 / st.files) / 100
       : null,
+    // 展示过滤：EFI 这类几百 MiB 的分区永远用不到 5%，
+    // 列出来只是噪音，但它仍然参与合计和阈值判定。
+    // 用「占总容量 0.1% 以下」判断而不是固定 1 GiB：
+    // 1 GiB 的阈值在 30 TiB 的机器上会把 EFI 也算进去，
+    // 用比例则与机器规模无关。
+    minor: false,
   }
 }
 
@@ -267,6 +273,13 @@ export async function readDisks(host) {
     if (rec) out.push(rec)
   }
   out.sort((a, b) => a.mount.localeCompare(b.mount))
+  // 按「占总容量比例」标记小分区：0.1% 以下视为展示噪音。
+  // 30 TiB 的机器上 1 GiB 的 EFI 是 0.003%，会被过滤；
+  // 500 GiB 的机器上同样 1 GiB 是 0.2%，会保留。
+  const totalAll = out.reduce((a, d) => a + (d.total_bytes || 0), 0)
+  if (totalAll > 0) {
+    for (const d of out) d.minor = (d.total_bytes || 0) / totalAll < 0.001
+  }
   return out
 }
 

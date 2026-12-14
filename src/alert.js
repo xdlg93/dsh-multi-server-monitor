@@ -10,6 +10,7 @@
  */
 
 import { readFile, writeFile, mkdir, readdir, unlink } from 'node:fs/promises'
+import { raidMetrics } from './raid.js'
 import { join } from 'node:path'
 
 export const DEFAULT_THRESHOLDS = {
@@ -30,6 +31,12 @@ export const DEFAULT_THRESHOLDS = {
   'disk.inode_pct': { warn: 85, crit: 92 },
   'disk.io_util': { warn: 80, crit: 95 },
   'disk.io_await': { warn: 20, crit: 100 },
+  // RAID 健康：降级和坏盘是「已经出事」，任意值即严重；
+  // 重建和温度是「可能出事」，用 warning。
+  'raid.vd_degraded': { warn: 1, crit: 1 },
+  'raid.pd_failed': { warn: 1, crit: 1 },
+  'raid.rebuild_active': { warn: 1, crit: null },
+  'raid.temp': { warn: 60, crit: 75 },
 }
 
 export const METRIC_LABELS = {
@@ -50,6 +57,10 @@ export const METRIC_LABELS = {
   'disk.inode_pct': 'inode 使用率',
   'disk.io_util': '磁盘繁忙度',
   'disk.io_await': '磁盘等待',
+  'raid.vd_degraded': 'RAID 虚拟盘降级',
+  'raid.pd_failed': 'RAID 坏盘',
+  'raid.rebuild_active': 'RAID 重建中',
+  'raid.temp': 'RAID 控制器温度',
 }
 
 /** 哪类指标去看哪个归因维度。 */
@@ -114,6 +125,10 @@ export function extractMetrics(rec) {
 
   const mem = rec.mem || {}
   add('mem.used_pct', mem.used_pct)
+
+  // RAID 健康：降级/失败盘立即告警，重建与温度用 warning。
+  // 没有 RAID 数据时 raidMetrics 返回空数组，不影响其他指标。
+  for (const [key, val, ctx] of raidMetrics(rec.raid)) add(key, val, ctx)
   add('swap.used_pct', mem.swap_used_pct)
 
   for (const d of rec.disks || []) {

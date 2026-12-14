@@ -331,3 +331,21 @@ test('总览表与概览卡的磁盘口径必须一致', async () => {
   assert.ok(/disk_used_pct/.test(client), '总览表要读合计口径字段')
   assert.ok(/disk_worst_pct/.test(client), '最满单盘放到悬停提示里')
 })
+
+test('磁盘记录标记小分区，明细表据此过滤', async () => {
+  // EFI 这类几百 MiB 的分区永远用不到 5%，列出来只是噪音。
+  // 但它仍要参与合计与阈值判定，所以只标记不丢弃。
+  const host = {
+    read: async () => '/dev/sda1 / ext4 rw 0 0\n/dev/sda2 /boot/efi vfat rw 0 0\n',
+    statfs: async (m) => (m === '/'
+      // 根分区 4 GiB，EFI 512 KiB → EFI 占比 0.012%，低于 0.1%
+      ? { bsize: 4096, blocks: 1048576, bfree: 400000, bavail: 350000, files: 100, ffree: 90 }
+      : { bsize: 512, blocks: 1000, bfree: 900, bavail: 900, files: 0, ffree: 0 }),
+  }
+  const disks = await C.readDisks(host)
+  assert.equal(disks.length, 2)
+  const root = disks.find((d) => d.mount === '/')
+  const efi = disks.find((d) => d.mount === '/boot/efi')
+  assert.equal(root.minor, false, '根分区不是 minor')
+  assert.equal(efi.minor, true, '占比 0.012% 的分区应标 minor')
+})
