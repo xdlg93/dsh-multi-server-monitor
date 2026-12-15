@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.8
+
+- Accept DSH 0.3.0-rc.1: widen `engines.dsh` so the bundle loads on the 0.3 line.
+
+
 All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
