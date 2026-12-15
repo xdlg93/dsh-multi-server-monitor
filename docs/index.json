@@ -5,8 +5,8 @@
     "zh": "DSH 服务器监控"
   },
   "description": {
-    "en": "Monitor the Linux machines your DSH can reach, local and over SSH, and get told which service caused the spike.",
-    "zh": "监控 DSH 能访问的 Linux 主机，本机与远程 SSH 均可；超阈值时告诉你是哪个服务导致的。"
+    "en": "Watch the Linux server your DSH runs on and get told which service caused the spike.",
+    "zh": "监控 DSH 所在服务器，超阈值时告诉你是哪个服务导致的。"
   },
   "metadata": {
     "keywords": [
@@ -16,9 +16,7 @@
       "server",
       "cpu",
       "gpu",
-      "alert",
-      "ssh",
-      "multi-host"
+      "alert"
     ]
   },
   "plugins": [
@@ -29,8 +27,8 @@
         "zh": "服务器监控"
       },
       "description": {
-        "en": "Monitors CPU, memory, GPU, disk and network on the machine DSH runs on and on any Linux host it can reach over SSH. When a threshold is breached it names the container, systemd service or process responsible and pushes an alert through DSH-IM. Remote hosts need only SSH key login; nothing is installed on them.",
-        "zh": "监控 DSH 所在机器，以及任何可通过 SSH 访问的 Linux 主机的 CPU、内存、GPU、磁盘与网络。超阈值时自动定位到具体的容器、systemd 服务或进程，并通过 DSH-IM 推送告警。远程主机只需 SSH 免密登录，不安装任何东西。"
+        "en": "Monitors the CPU, memory, GPU, disk and network of the server DSH runs on. When a threshold is breached it names the container, systemd service or process responsible and pushes an alert through DSH-IM. Works right after installation.",
+        "zh": "监控 DSH 所在服务器的 CPU、内存、GPU、磁盘与网络。超阈值时自动定位到具体的容器、systemd 服务或进程，并通过 DSH-IM 推送告警。装好即用。"
       },
       "icon": "icons/dsh-multi-server-monitor.png",
       "author": "xdlg93",
@@ -56,6 +54,20 @@
         ]
       },
       "versions": [
+        {
+          "version": "0.1.8",
+          "publishTimestamp": 1797314501,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xdlg93/dsh-multi-server-monitor",
+            "commit": "72c7906ac121dcaa8a71645bb8c0f69606ebc2a3"
+          },
+          "engines": {
+            "dsh": "^0.2.3-alpha.2 || ^0.3.0-rc.1"
+          },
+          "tgz": "https://xdlg93.github.io/dsh-multi-server-monitor/pkg/dsh-multi-server-monitor-0.1.8.tgz",
+          "tgzSha256": "49c4431e8b3b8121455b353961dee9b9f38f45ef96c735e9487c36cb7c043034"
+        },
         {
           "version": "0.1.7",
           "publishTimestamp": 1796465043,
