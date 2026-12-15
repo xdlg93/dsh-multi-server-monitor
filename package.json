@@ -54,7 +54,7 @@
     "@deepseek-ai/schemastery": ">=3.18.4 <4"
   },
   "engines": {
-    "dsh": "^0.2.3-alpha.2",
+    "dsh": "^0.2.3-alpha.2 || ^0.3.0-rc.1",
     "node": ">=22"
   },
   "dsh": {
