@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.1.9
+
+### Added
+
+- RAID health. Software arrays come from `/proc/mdstat` and need nothing:
+  level, member count, degraded state and rebuild progress. Hardware arrays
+  (MegaRAID, LSI, PERC) come from StorCLI, which needs root, so a systemd
+  timer (or a cron entry) collects it and the plugin reads the result.
+  Nothing is installed automatically.
+- Four RAID thresholds: degraded array, failed drive, rebuild in progress,
+  controller temperature. The first two fire on the first sample and push a
+  recovery message when they clear.
+- Disk detail as one card per mount, with used against total, plus the
+  fullest mount named on the disk card.
+
+### Fixed
+
+- A healthy array was reported as degraded. StorCLI prints the state as
+  `Optl` in tables, and comparing that against `Optimal` never matched.
+- RAID alerts never recovered. The recovery test is `value < limit -
+  hysteresis`, which on a 0/1 metric with 5% hysteresis is `0 < -4`. Those
+  entries now set `hysteresis_pct: 0`.
+- RAID alerts named a process as the cause, so a failed drive came with
+  "主因：python3". Attribution now reports the array or drive.
+- A finished baseline was thrown away after any gap over three hours, so a
+  night with the machine off discarded the recommendation. It is kept and
+  marked stale instead; Re-collect clears the mark.
+- The gap check only covered the local host, leaving remote baselines stuck
+  below the coverage threshold forever.
+- A RAID card with no battery showed `NA`; it now reads 无 and is not
+  coloured as a warning.
+
 ## 0.1.8
 
 - Accept DSH 0.3.0-rc.1: widen `engines.dsh` so the bundle loads on the 0.3 line.
