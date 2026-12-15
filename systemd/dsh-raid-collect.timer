@@ -1,0 +1,13 @@
+[Unit]
+Description=Collect MegaRAID status every 2 minutes
+
+[Timer]
+# 开机 1 分钟后开始，之后每 120 秒一次。
+# RAID 状态变化很慢（掉盘、重建都是分钟级），2 分钟足够。
+OnBootSec=60s
+OnUnitActiveSec=120s
+AccuracySec=10s
+Unit=dsh-raid-collect.service
+
+[Install]
+WantedBy=timers.target

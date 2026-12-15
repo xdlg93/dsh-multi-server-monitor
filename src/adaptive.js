@@ -75,11 +75,12 @@ export function adaptiveThresholds(spec = {}) {
     'gpu.power_pct': { warn: 95, crit: 100 },
 
     // RAID 健康：与机器规模无关，没有控制器时这些键不起作用。
-    // 降级和坏盘任意值即严重，重建与温度用 warning。
-    'raid.vd_degraded': { warn: 1, crit: 1 },
-    'raid.pd_failed': { warn: 1, crit: 1 },
-    'raid.rebuild_active': { warn: 1, crit: null },
-    'raid.temp': { warn: 60, crit: 75 },
+    // for_samples 1：坏盘是离散事件，等 5 个样本没有意义
+    // hysteresis_pct 0：0/1 指标上的百分比滞回永远不成立，不设 0 告警不会恢复
+    'raid.vd_degraded': { warn: 1, crit: 1, for_samples: 1, hysteresis_pct: 0, notify_recovery: true },
+    'raid.pd_failed': { warn: 1, crit: 1, for_samples: 1, hysteresis_pct: 0, notify_recovery: true },
+    'raid.rebuild_active': { warn: 1, crit: null, for_samples: 1, hysteresis_pct: 0, notify_recovery: true },
+    'raid.temp': { warn: 60, crit: 75, notify_recovery: true },
   }
 }
 

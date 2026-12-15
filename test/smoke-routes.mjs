@@ -12,12 +12,42 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const HARNESS = process.env.DSH_HARNESS_ROOT || '/mnt/sda/xdl/DSH/deepseek-harness'
 const { Context } = await import(`${HARNESS}/vendor/cordis/lib/index.js`)
   .catch(() => ({ Context: null }))
+
+// index.js 依赖 @deepseek-ai/schemastery。DSH 升级后这个包从 profile 的
+// node_modules 挪到了 harness 的 vendor 目录，所以这里按需补一个软链接，
+// 让插件源码能用和运行时相同的版本完成导入。导入完成后立刻清理，
+// 不在仓库里留下 node_modules。
+const { mkdirSync, symlinkSync, existsSync, rmSync, readdirSync } = await import('node:fs')
+
+let createdNodeModules = false
+{
+  const scopeDir = join(root, 'node_modules', '@deepseek-ai')
+  const link = join(scopeDir, 'schemastery')
+  const target = join(HARNESS, 'vendor', 'schemastery')
+  if (!existsSync(link) && existsSync(target)) {
+    createdNodeModules = !existsSync(join(root, 'node_modules'))
+    mkdirSync(scopeDir, { recursive: true })
+    try { symlinkSync(target, link, 'dir') } catch { /* 并发时可能已被创建 */ }
+  }
+}
+
+function cleanupNodeModules() {
+  if (!createdNodeModules) return
+  try {
+    // 只在没有其它内容时删除，避免删掉别人的依赖
+    if (readdirSync(join(root, 'node_modules')).length === 1) {
+      rmSync(join(root, 'node_modules'), { recursive: true, force: true })
+    }
+  } catch { /* 清理失败不影响检查结果 */ }
+}
+
 if (!Context) {
   console.log('跳过：找不到 DSH 的 cordis，冒烟检查需要真实宿主环境')
   process.exit(0)
 }
 
 const mod = await import(join(root, 'index.js'))
+cleanupNodeModules()
 const routes = []
 const ctx = new Context()
 ctx.provide('webServer', { register: (r) => { routes.push(r); return () => {} } })

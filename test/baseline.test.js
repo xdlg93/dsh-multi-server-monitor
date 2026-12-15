@@ -440,3 +440,45 @@ test('中位数识别正常间隔，重启不被误判', async () => {
   assert.equal(r2.median, 2 * M)
   assert.ok(!r2.interrupted)
 })
+test('中断后：已完成的基线只标记过时，不重新采集', async () => {
+  // 实际故障：采满 24 小时出了推荐值，关机一晚再打开，
+  // resetBaselineIfInterrupted 把 startAt 重置，推荐值全丢。
+  const { baselineInterruptionAction } = await import('../src/baseline.js')
+  const interrupted = { interrupted: true, maxGap: 18 * 3600000, totalGap: 18 * 3600000 }
+  const clean = { interrupted: false, maxGap: 60000, totalGap: 0 }
+
+  // 已出结果 → 保留，只标记
+  assert.equal(
+    baselineInterruptionAction({ status: 'ready', startAt: 1, result: { ready: true } }, interrupted),
+    'mark-stale',
+  )
+  // 结果在缓存里但 status 还是 collecting → 同样保留
+  assert.equal(
+    baselineInterruptionAction({ status: 'collecting', startAt: 1, result: { ready: true } }, interrupted),
+    'mark-stale',
+  )
+  // 还在采集期 → 重新计时
+  assert.equal(
+    baselineInterruptionAction({ status: 'collecting', startAt: 1, result: null }, interrupted),
+    'restart',
+  )
+  // 没有中断 → 什么都不做
+  assert.equal(
+    baselineInterruptionAction({ status: 'collecting', startAt: 1, result: null }, clean),
+    'none',
+  )
+  // 已应用 / 已忽略 → 不碰
+  assert.equal(baselineInterruptionAction({ status: 'applied', startAt: 1 }, interrupted), 'none')
+  assert.equal(baselineInterruptionAction({ status: 'dismissed', startAt: 1 }, interrupted), 'none')
+})
+
+test('18 小时的间隔会被判为中断', async () => {
+  const { analyzeSamplingGaps } = await import('../src/baseline.js')
+  const startAt = Date.now() - 30 * 3600000
+  const times = []
+  for (let t = startAt; t < startAt + 24 * 3600000; t += 60000) times.push(t)
+  times.push(startAt + 24 * 3600000 + 18 * 3600000)
+  const gaps = analyzeSamplingGaps(times)
+  assert.ok(gaps.interrupted)
+  assert.ok(gaps.maxGap >= 18 * 3600000)
+})

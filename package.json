@@ -19,7 +19,11 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "scripts/dsh-raid-collect.sh",
+    "scripts/install-raid-collector.sh",
+    "systemd/*.service",
+    "systemd/*.timer"
   ],
   "scripts": {
     "test": "node --test test/*.test.js",

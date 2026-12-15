@@ -1,0 +1,10 @@
+[Unit]
+Description=Collect MegaRAID status for the DSH server monitor
+Documentation=https://github.com/xdlg93/dsh-multi-server-monitor
+
+[Service]
+Type=oneshot
+# storcli 的 ioctl 节点只有 root 能打开，所以这一步必须以 root 运行
+ExecStart=/usr/local/sbin/dsh-raid-collect.sh
+# 采集失败不影响系统，也不留失败状态
+SuccessExitStatus=0 1

@@ -11,7 +11,8 @@
  */
 
 import { readFile, writeFile, mkdir, readdir, copyFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { homedir, hostname } from 'node:os'
 import z from '@deepseek-ai/schemastery'
 
@@ -144,6 +145,11 @@ export async function apply(ctx, config) {
 
   // 本地数据目录从「根目录」迁到「hosts/<名字>/」。
   // 旧版本的 metrics/incidents/state.json 直接在根目录下，迁移一次后原样可用。
+  // 插件自身的安装目录：用户要跑 root 采集器时必须知道脚本在哪，
+  // 给相对路径没法复制执行。
+  const pluginRoot = dirname(fileURLToPath(import.meta.url))
+  const raidInstallerPath = join(pluginRoot, 'scripts', 'install-raid-collector.sh')
+
   const localDataDir = hostDataDir(dataDir, localEntry.name)
   await migrateLocalData(dataDir, localDataDir)
   await mkdir(join(localDataDir, 'metrics'), { recursive: true })
@@ -249,18 +255,18 @@ export async function apply(ctx, config) {
    * 把 startAt 重置为现在，重新采 24 小时。
    * 只做一次，重置后写回 state.json，不会每次启动都重置。
    */
-  async function resetBaselineIfInterrupted() {
-    const st = await A.loadState(localDataDir)
+  async function resetBaselineIfInterrupted(dir = localDataDir) {
+    const st = await A.loadState(dir)
     const bs = st.baseline
     if (!bs || !bs.startAt) return null
     if (bs.status === 'applied' || bs.status === 'dismissed') return null
 
     const times = []
     try {
-      const dir = join(localDataDir, 'metrics')
-      const files = (await readdir(dir)).filter((f) => f.startsWith('metrics-') && f.endsWith('.jsonl')).sort()
+      const metricsDir = join(dir, 'metrics')
+      const files = (await readdir(metricsDir)).filter((f) => f.startsWith('metrics-') && f.endsWith('.jsonl')).sort()
       for (const f of files) {
-        const raw = await readFile(join(dir, f), 'utf8')
+        const raw = await readFile(join(metricsDir, f), 'utf8')
         for (const line of raw.split('\n')) {
           if (!line.trim()) continue
           try {
@@ -277,10 +283,31 @@ export async function apply(ctx, config) {
     if (times.length < 2) return null
     // 单次超过 3 小时或累计超过 5 小时都算中断
     const gaps = analyzeSamplingGaps(times)
-    if (!gaps.interrupted) return null
+    const action = A.baselineInterruptionAction(bs, gaps)
+    if (action === 'none') return null
     const maxGap = gaps.maxGap
 
-    // 中断过：从现在重新计时，并记一条日志方便回溯
+    // 已经出过结果的基线不能因为之后的中断而作废：
+    // 推荐值是从中断前那段数据学来的，中断只说明「数据可能过时」。
+    if (action === 'mark-stale') {
+      const already = bs.stale
+        && Math.round((bs.stale.max_gap_ms || 0) / 3600000) === Math.round(maxGap / 3600000)
+      if (!already) {
+        await updateBaseline((s2) => {
+          s2.stale = {
+            detected_at: Date.now(),
+            max_gap_ms: maxGap,
+            total_gap_ms: gaps.totalGap,
+          }
+        }, dir)
+        await A.appendLog(dir,
+          `${new Date().toISOString()}  BASELINE-STALE  检测到采集中断`
+          + `（最长 ${Math.round(maxGap / 60000)} 分钟），保留已有推荐值并标记为可能过时`)
+      }
+      return gaps
+    }
+
+    // 还在采集期：中断让这段窗口不可用，从现在重新计时
     await updateBaseline((s2) => {
       s2.startAt = Date.now()
       s2.status = 'collecting'
@@ -288,8 +315,9 @@ export async function apply(ctx, config) {
       s2.appliedAt = null
       s2.appliedKeys = null
       s2.lastComputedAt = null
-    })
-    await A.appendLog(localDataDir,
+      s2.stale = null
+    }, dir)
+    await A.appendLog(dir,
       `${new Date().toISOString()}  BASELINE-AUTO-RESTART  检测到采集中断`
       + `（最长 ${Math.round(maxGap / 60000)} 分钟，累计 ${Math.round(gaps.totalGap / 60000)} 分钟），已重新计时`)
     return gaps
@@ -515,11 +543,15 @@ export async function apply(ctx, config) {
   }
   await ensureHostDirs()
 
-  // 停用期间采集中断过就重新计时，否则基线会永远卡在覆盖率不足
-  try {
-    await resetBaselineIfInterrupted()
-  } catch (e) {
-    ctx.logger?.warn?.('dsh-multi-server-monitor: 基线中断检测失败 %s', String(e?.message || e))
+  // 停用期间采集中断过就重新计时，否则基线会永远卡在覆盖率不足。
+  // 基线按主机独立，所以每台都要查一遍。
+  for (const rt of runtimes.values()) {
+    try {
+      await resetBaselineIfInterrupted(rt.dataDir)
+    } catch (e) {
+      ctx.logger?.warn?.('dsh-multi-server-monitor: [%s] 基线中断检测失败 %s',
+        rt.entry.name, String(e?.message || e))
+    }
   }
 
   function runtimeOf(name) {
@@ -716,6 +748,18 @@ export async function apply(ctx, config) {
         await A.appendLog(rt.dataDir, `${new Date().toISOString()}  RECOVER  ${r.key} value=${r.value}`)
       }
 
+      // 恢复通知：只有标了 notify 的项才推（RAID 换盘、重建完成），
+      // 普通指标回落不打扰。全局 notify_recovery 打开时全部推。
+      const notifyRecovered = recovered.filter((r) => r.notify)
+      if (notifyRecovered.length && (cfg.alert.enabled ?? true)) {
+        const text = A.renderRecoveryMessage(notifyRecovered, rt.entry.label || rt.entry.name)
+        if (text) {
+          const res = await pushMessage(text, rec)
+          await A.appendLog(rt.dataDir,
+            `${new Date().toISOString()}  RECOVER-PUSH  ${res.status} ${res.reason || ''}`.trimEnd())
+        }
+      }
+
       if (firing.length && (cfg.alert.enabled ?? true)) {
         const attrs = {}
         const paths = {}
@@ -892,7 +936,11 @@ export async function apply(ctx, config) {
           ok: Boolean(rt.lastRecord),
           record: rt.lastRecord,
           error: rt.lastError,
-          capabilities: rt.caps || rt.host.caps,
+          capabilities: {
+            ...(rt.caps || rt.host.caps || {}),
+            // RAID 采集器路径：看板据此显示可直接复制的 sudo 命令
+            raid_installer: raidInstallerPath,
+          },
           // 每台主机返回自己的阈值，看板据此显示与编辑
           thresholds: await loadHostThresholds(rt.entry.name),
           thresholds_initialized: thresholdsInitialized,
@@ -1113,6 +1161,8 @@ export async function apply(ctx, config) {
             bs.appliedAt = null
             bs.appliedKeys = null
             bs.lastComputedAt = null
+            // 用户主动重新采集，过时标记不再适用
+            bs.stale = null
           }, rt.dataDir)
           await A.appendLog(rt.dataDir, `${new Date().toISOString()}  BASELINE-RESTART`)
           const th = await loadHostThresholds(rt.entry.name)
@@ -1496,7 +1546,10 @@ export async function apply(ctx, config) {
         ok: Boolean(rt.lastRecord),
         error: rt.lastError,
         record: rt.lastRecord,
-        capabilities: rt.caps || rt.host.caps,
+        capabilities: {
+          ...(rt.caps || rt.host.caps || {}),
+          raid_installer: raidInstallerPath,
+        },
       }
     },
   })

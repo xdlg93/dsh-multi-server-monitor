@@ -90,6 +90,7 @@ window.__ModuleLoader__.load({
       noIncidents: '暂无告警事件',
       thresholds: '阈值设置',
       thresholdsAdaptive: '⚠️ 初始估算值（{note}）。这些不是实测值，基线采集满 24 小时后会给出基于实测的推荐。',
+      thresholdsRaidGroup: 'RAID（只有检测到阵列时才生效；坏盘与降级第一轮就报，换盘后自动恢复并推送）',
       thresholdsHint: '修改后下一轮采集（≤{sec} 秒）生效。',
       warn: '告警',
       crit: '严重',
@@ -112,6 +113,8 @@ window.__ModuleLoader__.load({
       raidTitle: 'RAID 健康',
       raidHealthy: '正常',
       raidDegraded: '异常',
+      raidUnknown: '未读到',
+      raidUnreadable: '工具已安装但读不到控制器数据。storcli 需要 root 才能打开 /dev/megaraid_sas_ioctl_node（加 disk 组不够，实测无效）。运行下面这条命令装一个 root 定时采集，插件就能读到：',
       raidNoTool: '未安装管理工具',
       raidController: '检测到控制器：{name}',
       raidInstallHint: '安装 storcli 后可监控物理盘状态、重建进度与电池健康。插件不会自动安装。',
@@ -123,8 +126,17 @@ window.__ModuleLoader__.load({
       raidRebuild: '重建进度',
       raidBbu: '电池',
       raidTemp: '温度',
+      raidBbuNone: '无',
+      raidBbuOk: '正常',
+      raidState_Optimal: '正常',
+      raidState_Degraded: '降级',
+      raidState_Offline: '离线',
+      raidState_Rebuild: '重建中',
+      raidState_Recovery: '恢复中',
+      raidState_unknown: '未知',
       baselineCollecting: '基线采集中',
       baselineReady: '基线采集完成',
+      baselineStale: '⚠️ 之后检测到中断约 {hours} 小时，推荐值来自中断前的数据。仍然可用，点「重新采集」可更新。',
       baselineAppliedTitle: '基线已应用',
       baselineAppliedAt: '于 {when} 应用了 {n} 项',
       baselineDismissed: '基线已忽略',
@@ -238,6 +250,7 @@ window.__ModuleLoader__.load({
       noIncidents: 'No incidents',
       thresholds: 'Thresholds',
       thresholdsAdaptive: 'Initial estimate ({note}), not measured. A data-driven recommendation appears after 24 hours.',
+      thresholdsRaidGroup: 'RAID (only applies when an array is present; failed drives and degradation alert on the first sample, recovery is pushed)',
       thresholdsHint: 'Changes apply on the next sample (within {sec} seconds).',
       warn: 'Warn',
       crit: 'Critical',
@@ -260,6 +273,8 @@ window.__ModuleLoader__.load({
       raidTitle: 'RAID health',
       raidHealthy: 'Healthy',
       raidDegraded: 'Degraded',
+      raidUnknown: 'Unreadable',
+      raidUnreadable: 'The tool is installed but no controller data came back. storcli needs root to open /dev/megaraid_sas_ioctl_node; the disk group is not enough. Run this to install a root collector:',
       raidNoTool: 'management tool not installed',
       raidController: 'Controller: {name}',
       raidInstallHint: 'Install storcli to monitor physical drive state, rebuild progress and battery health. The plugin never installs it for you.',
@@ -271,8 +286,17 @@ window.__ModuleLoader__.load({
       raidRebuild: 'Rebuilding',
       raidBbu: 'Battery',
       raidTemp: 'Temp',
+      raidBbuNone: 'None',
+      raidBbuOk: 'OK',
+      raidState_Optimal: 'Optimal',
+      raidState_Degraded: 'Degraded',
+      raidState_Offline: 'Offline',
+      raidState_Rebuild: 'Rebuilding',
+      raidState_Recovery: 'Recovery',
+      raidState_unknown: 'Unknown',
       baselineCollecting: 'Collecting baseline',
       baselineReady: 'Baseline ready',
+      baselineStale: '⚠️ A gap of about {hours} hours was detected after this run. The recommendation comes from the data before it and is still usable; press Re-collect to refresh.',
       baselineAppliedTitle: 'Baseline applied',
       baselineAppliedAt: '{n} thresholds applied at {when}',
       baselineDismissed: 'Baseline dismissed',
@@ -317,6 +341,8 @@ window.__ModuleLoader__.load({
       'gpu.util': 'GPU 利用率', 'gpu.mem_pct': 'GPU 显存', 'gpu.temp': 'GPU 温度',
       'gpu.power_pct': 'GPU 功耗', 'disk.used_pct': '磁盘使用率', 'disk.inode_pct': 'inode 使用率',
       'disk.io_util': '磁盘繁忙度', 'disk.io_await': '磁盘等待',
+      'raid.vd_degraded': 'RAID 虚拟盘降级', 'raid.pd_failed': 'RAID 坏盘',
+      'raid.rebuild_active': 'RAID 重建中', 'raid.temp': 'RAID 控制器温度',
     }
 
     /**
@@ -335,12 +361,19 @@ window.__ModuleLoader__.load({
     ]
 
     /** 按 METRIC_ORDER 排序，未列出的按字母序接在最后。 */
+    /** RAID 行单独一组，排在最后；其余按固定顺序。 */
+    function isRaidKey(k) { return k.startsWith('raid.') }
+
     function sortByMetricOrder(keys) {
       const rank = (k) => {
         const i = METRIC_ORDER.indexOf(k)
         return i === -1 ? METRIC_ORDER.length : i
       }
       return [...keys].sort((a, b) => {
+        // RAID 键统一排到最后
+        const ra = isRaidKey(a) ? 1 : 0
+        const rb = isRaidKey(b) ? 1 : 0
+        if (ra !== rb) return ra - rb
         const d = rank(a) - rank(b)
         return d !== 0 ? d : a.localeCompare(b)
       })
@@ -510,6 +543,16 @@ window.__ModuleLoader__.load({
       }))
     }
 
+    /** 虚拟盘状态 → 文案键。固定表，不做字符串拼接，便于静态检查。 */
+    const RAID_STATE_LABEL = {
+      Optimal: 'raidState_Optimal',
+      Degraded: 'raidState_Degraded',
+      'Partially Degraded': 'raidState_Degraded',
+      Offline: 'raidState_Offline',
+      Rebuild: 'raidState_Rebuild',
+      Recovery: 'raidState_Recovery',
+    }
+
     /**
      * RAID 卡片。
      *
@@ -521,11 +564,13 @@ window.__ModuleLoader__.load({
      * 不自动安装：安装需要 root，而且不同厂商的包不一样，
      * 让用户看到命令自己决定更安全。
      */
-    function RaidCard({ raid, probe, t }) {
-      if (!probe?.controller) return null
+    function RaidCard({ raid, probe, installer, t }) {
+      const hasController = Boolean(probe?.controller)
+      // 既没有硬件控制器、也没有任何 RAID 数据（含 mdadm）→ 不渲染
+      if (!hasController && !raid) return null
 
-      // 有控制器但没工具
-      if (!probe.tool) {
+      // 有硬件控制器、没工具，且 mdadm 也没数据 → 提示装 StorCLI
+      if (hasController && !probe.tool && !raid) {
         return h('div', { style: S.panel },
           h('div', { style: S.panelHeader },
             h('div', { style: S.sectionTitle }, t('raidTitle')),
@@ -554,10 +599,15 @@ window.__ModuleLoader__.load({
           h('div', { style: S.small }, t('raidNoData')))
       }
 
-      const vd = (raid.vds || [])[0]
+      const vds = raid.vds || []
+      const vd = vds[0]
       const bad = (raid.vds || []).filter((v) => v.state && v.state !== 'Optimal')
       const pd = raid.physical || {}
-      const okState = bad.length === 0 && (pd.failed || 0) === 0
+      // 有工具、有控制器，但一条虚拟盘/物理盘都没解析出来 → 读失败，不是「正常」。
+      // 实测踩到过：storcli 无法创建 /dev/megaraid_sas_ioctl_node 时
+      // 输出 "Number of Controllers = 0"，解析结果全空，卡片却显示绿色「正常」。
+      const empty = (raid.vds || []).length === 0 && (pd.total || 0) === 0
+      const okState = !empty && bad.length === 0 && (pd.failed || 0) === 0
 
       const cell = (label, value, tone) => h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
         h('div', { style: { ...S.small, opacity: 0.6 } }, label),
@@ -569,19 +619,45 @@ window.__ModuleLoader__.load({
           h('span', {
             style: {
               marginLeft: '8px', fontSize: '11px', padding: '1px 8px', borderRadius: '4px',
-              background: okState ? 'rgba(34,197,94,.15)' : 'rgba(214,69,69,.15)',
-              color: okState ? '#22c55e' : '#d64545', fontWeight: 600,
+              background: empty ? 'rgba(192,127,24,.15)'
+                : okState ? 'rgba(34,197,94,.15)' : 'rgba(214,69,69,.15)',
+              color: empty ? '#c07f18' : okState ? '#22c55e' : '#d64545', fontWeight: 600,
             },
-          }, okState ? t('raidHealthy') : t('raidDegraded'))),
+          }, empty ? t('raidUnknown') : okState ? t('raidHealthy') : t('raidDegraded'))),
+        empty
+          ? h('div', { style: S.notice }, t('raidUnreadable'))
+          : null,
+        empty && installer
+          ? h('code', {
+            style: {
+              ...S.small, display: 'block', marginTop: '6px', padding: '6px 8px',
+              borderRadius: '4px', background: 'rgba(128,128,128,.12)',
+              fontFamily: 'monospace', whiteSpace: 'pre-wrap', wordBreak: 'break-all',
+            },
+          }, `sudo ${installer}`)
+          : null,
         h('div', { style: { display: 'flex', gap: '24px', flexWrap: 'wrap' } },
-          cell(t('raidControllerLabel'), raid.controller || probe.controller),
-          cell(t('raidVd'), vd ? vd.state : '—', bad.length ? '#d64545' : undefined),
+          cell(t('raidControllerLabel'), raid.controller || probe?.controller),
+          cell(t('raidVd'),
+            // mdadm 可能有多组阵列，逐个列出「名称 状态」
+            vds.length === 0 ? '—'
+              : vds.map((v) => {
+                const label = RAID_STATE_LABEL[v.state] ? t(RAID_STATE_LABEL[v.state]) : (v.state || '—')
+                return v.name ? `${v.name} ${label}` : label
+              }).join(' · '),
+            bad.length ? '#d64545' : undefined),
           cell(t('raidPd'),
             `${pd.online ?? '—'} / ${pd.total ?? '—'}`,
             (pd.failed || 0) > 0 ? '#d64545' : undefined),
           pd.rebuild_pct !== null && pd.rebuild_pct !== undefined
             ? cell(t('raidRebuild'), `${pd.rebuild_pct}%`, '#c07f18') : null,
-          raid.bbu ? cell(t('raidBbu'), raid.bbu, raid.bbu === 'Optimal' ? undefined : '#c07f18') : null,
+          // 电池三态：没有电池是正常情况（很多卡不带 BBU），不该染成告警色
+          raid.bbu_state
+            ? cell(t('raidBbu'),
+              raid.bbu_state === 'absent' ? t('raidBbuNone')
+                : raid.bbu_state === 'ok' ? t('raidBbuOk') : raid.bbu,
+              raid.bbu_state === 'problem' ? '#c07f18' : undefined)
+            : null,
           raid.temp_c !== null && raid.temp_c !== undefined
             ? cell(t('raidTemp'), `${raid.temp_c}°C`, raid.temp_c >= 60 ? '#c07f18' : undefined) : null,
         ),
@@ -1009,6 +1085,9 @@ window.__ModuleLoader__.load({
       }
 
       // ready：推荐对比表
+      // 中断过就在标题下加一行提示：推荐值仍然可用，只是来自中断前的数据
+      const stale = data?.stale || null
+      const staleHours = stale?.max_gap_ms ? Math.round(stale.max_gap_ms / 3600000) : null
       return h(CollapsiblePanel, {
         id: 'baseline',
         title: t('baselineReady'),
@@ -1021,6 +1100,10 @@ window.__ModuleLoader__.load({
           changed: changed.length,
         }),
       },
+        stale
+          ? h('div', { style: { ...S.small, color: '#c07f18', marginBottom: '6px' } },
+            t('baselineStale', { hours: staleHours ?? '?' }))
+          : null,
         h('div', { style: S.tableWrap }, h('table', { style: S.table },
           h('thead', null, h('tr', null,
             // 每列都不换行：手机窄屏上「CPU 使用率」会被拆成两行，
@@ -1160,7 +1243,21 @@ window.__ModuleLoader__.load({
             h('th', { style: { ...S.th, whiteSpace: 'nowrap' } }, t('warn')),
             h('th', { style: { ...S.th, whiteSpace: 'nowrap' } }, t('crit')),
           )),
-          h('tbody', null, sortByMetricOrder(Object.keys(draft)).map((k) => h('tr', { key: k },
+          h('tbody', null, (() => {
+            // 用闭包里的游标判断「当前行是否是 RAID 组的第一行」
+            let prevKey = null
+            return sortByMetricOrder(Object.keys(draft)).flatMap((k) => {
+            // RAID 组前插一行小标题，说明「没检测到阵列时这些值不起作用」
+            const rows = []
+            if (isRaidKey(k) && !isRaidKey(prevKey)) {
+              rows.push(h('tr', { key: 'raid-group' },
+                h('td', {
+                  colSpan: 3,
+                  style: { ...S.td, opacity: 0.6, fontSize: '11px', paddingTop: '10px' },
+                }, t('thresholdsRaidGroup'))))
+            }
+            prevKey = k
+            rows.push(h('tr', { key: k },
             h('td', { style: { ...S.td, whiteSpace: 'nowrap' } }, METRIC_LABELS[k] || k),
             h('td', { style: S.td }, h('input', {
               style: S.input, type: 'number', step: 'any',
@@ -1172,7 +1269,10 @@ window.__ModuleLoader__.load({
               value: draft[k]?.crit ?? '',
               onChange: (e) => set(k, 'crit', e.target.value),
             })),
-          ))),
+            ))
+            return rows
+            })
+          })()),
         )),
         h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px' } },
           h('button', {
@@ -1805,7 +1905,12 @@ window.__ModuleLoader__.load({
           ) : null,
         ),
 
-        h(RaidCard, { raid: rec.raid, probe: data.capabilities?.raid, t }),
+        h(RaidCard, {
+          raid: rec.raid,
+          probe: data.capabilities?.raid,
+          installer: data.capabilities?.raid_installer,
+          t,
+        }),
 
         h(TrendSection, { t, thresholds: data.thresholds, host }),
 

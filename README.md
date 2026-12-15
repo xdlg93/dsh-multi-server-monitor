@@ -96,9 +96,171 @@ Deduplication matters here: `/`, `/tmp`, `/var/tmp` and similar paths are freque
 partition, so summing every mount counts one disk several times — on the machine this was
 written on, that inflated 46.7 TiB of real capacity into 51.9 TiB.
 
-A healthy aggregate can still hide a full disk, so when any single device crosses 70% the card
-adds a warning line naming the fullest mount. The trend chart's disk series uses the same
-aggregate, so the card and the chart never disagree.
+A healthy aggregate can still hide a full disk, so the card always names the fullest mount, and
+turns the line amber once that mount crosses 70%. Each mount also gets its own card showing used
+against total, because a percentage hides the absolute figure: 1.58% of 29 TiB is 445 GiB.
+
+Mounts below 0.1% of total capacity (EFI partitions) and bind mounts of an already-counted
+device are left out of the per-mount cards, but still count toward the aggregate.
+
+The trend chart's disk series uses the same aggregate, so the card and the chart never disagree.
+
+## RAID health
+
+Two kinds of RAID are covered, and they need different things.
+
+### Software RAID (mdadm)
+
+`/proc/mdstat` is readable by any user, so this works with no root, no tools and no setup. The
+card lists each array with its state, the online/total member count, and the rebuild percentage
+when one is running. Degraded and rebuilding arrays alert like hardware ones.
+
+### Hardware RAID (MegaRAID, LSI, PERC)
+
+Hardware RAID hides itself from the OS: no `/proc/mdstat` entry, one virtual disk in `lsblk`,
+and nothing that shows a failed member. The plugin reads the controller directly when it can.
+
+Hardware results win when both exist; mdadm is used when the hardware path has nothing to show.
+
+The card appears when a controller or an mdadm array is detected. Three states:
+
+| State | What you see |
+|---|---|
+| No controller | Nothing; the card is not rendered |
+| Controller, no StorCLI | Download link and install hint; nothing is installed for you |
+| StorCLI installed but no data | Amber "Unreadable" with the reason |
+
+### StorCLI needs root, so a root timer collects it
+
+`storcli` talks to the controller through `/dev/megaraid_sas_ioctl_node`, and that node's
+`open()` requires root. Adding your user to the `disk` group is not enough — the permission
+bits pass but the driver still refuses. DSH runs with `NoNewPrivileges=true`, so the plugin
+cannot use `sudo` either.
+
+The plugin therefore reads a file that a root timer writes:
+
+```
+dsh-raid-collect.timer (root, every 2 min)
+  └── /usr/local/sbin/dsh-raid-collect.sh
+        └── storcli /c0 show all, /c0/vall show, /c0/eall/sall show
+              └── /run/dsh-raid/{c0,vall,eall,at}  (0644)
+                    └── the plugin reads them
+```
+
+Files older than 10 minutes are ignored. When the plugin itself runs as root it also falls back
+to calling `storcli` directly, so the timer is optional in that case.
+
+### Setting it up on a machine with a MegaRAID controller
+
+Do this once per host. Everything needs root; `sudo` inside a DSH terminal does not work
+because the service runs with `NoNewPrivileges=true`, so use a normal terminal or SSH.
+
+1. **Install StorCLI.** The plugin never installs it for you — the package differs per vendor,
+   and a wrong build can leave the controller unresponsive.
+
+   | Vendor | Where |
+   |---|---|
+   | ASUS PIKE (PIKE II 3108 series) | <https://www.asus.com.cn/support/> → search `PIKE` → 驱动程序和工具软件 → **Utilities** → the entry whose version looks like `007.xxxx.xxxx.xxxx` |
+   | Broadcom / LSI | <https://support.broadcom.com/> → search `storcli` (free account required) |
+
+   The ASUS package ships a `.deb` under `StorCLI/Ubuntu/`:
+
+   ```bash
+   sudo dpkg -i StorCLI/Ubuntu/storcli_*.deb
+   /opt/MegaRAID/storcli/storcli64 /c0 show | head
+   ```
+
+   The second command must succeed **as root**. If it says `Controller 0 not found`, the
+   device node is missing — the collector below creates nothing, so check
+   `/proc/devices` for `megaraid_sas_ioctl` first.
+
+2. **Install the collector.**
+
+   ```bash
+   sudo <plugin-dir>/scripts/install-raid-collector.sh
+   ```
+
+   `<plugin-dir>` is where the plugin lives. The RAID card shows this exact command once
+   StorCLI is detected, so you can copy it from there instead of guessing the path.
+
+   The script installs `/usr/local/sbin/dsh-raid-collect.sh`, sets up a systemd timer (or a
+   `/etc/cron.d` entry when there is no systemd), runs one collection immediately, and prints
+   the controller it found.
+
+3. **Nothing else.** The plugin picks the data up within a minute; no restart needed.
+
+### About the `disk` group
+
+Adding your user to `disk` is **not** enough, and the plugin does not ask for it. `storcli`
+opens `/dev/megaraid_sas_ioctl_node` through an ioctl whose handler checks for root, so the
+permission bits pass but the open still fails with `EACCES`. The root timer is the way around
+it, and it keeps the plugin itself unprivileged.
+
+If you see `Unreadable` on the card after installing StorCLI, the collector is missing or its
+files are stale (older than 10 minutes).
+
+### RAID alerts
+
+Four metrics feed the same threshold table and the same push target as everything else:
+
+| Metric | Warn | Crit | Notes |
+|---|---|---|---|
+| `raid.vd_degraded` | 1 | 1 | Any degraded or offline array |
+| `raid.pd_failed` | 1 | 1 | Any failed, offline or missing drive |
+| `raid.rebuild_active` | 1 | — | A rebuild is running; the percentage is in the message |
+| `raid.temp` | 60 °C | 75 °C | Controller temperature |
+
+Two of these behave differently from the gauges around them, on purpose:
+
+- **No debounce.** A failed drive is a discrete event, not a noisy reading, so these fire on the
+  first sample instead of waiting for five.
+- **No percentage hysteresis.** The recovery test is `value < limit - hysteresis`; on a 0/1 metric
+  with 5% hysteresis that is `0 < -4`, which never holds, so the alert would stay firing forever.
+  These entries set `hysteresis_pct: 0`.
+
+A RAID alert names the array or drive, never a process:
+
+```
+🔴 RAID 坏盘  1（阈值 1，严重）
+   位置：252:1（离线）
+```
+
+Recovery is pushed too — replacing a drive and finishing a rebuild is worth knowing about:
+
+```
+✅ [train] 已恢复  12-15 18:05
+   RAID 坏盘  当前 0（持续 42 分钟）
+```
+
+Only entries marked `notify_recovery` push a recovery message, which is why a CPU alert falling
+back to normal stays quiet. Turning on the global `notify_recovery` setting pushes recovery for
+every metric.
+
+### Restarts and gaps
+
+The baseline window is 24 hours of wall clock from `startAt`. A short restart changes nothing —
+the timer and the samples both survive in `~/.dsh/dsh-multi-server-monitor/`, and DSH upgrades do
+not touch that directory.
+
+A gap does matter. On startup the plugin scans the samples inside the window; a single gap over
+three hours, or five hours in total, counts as an interruption, because the window no longer
+describes a continuous 24 hours.
+
+What happens next depends on whether the baseline already produced a result:
+
+| State | On interruption |
+|---|---|
+| Still collecting | `startAt` moves to now and collection restarts |
+| Ready | The recommendation is **kept** and marked stale |
+
+Keeping it is deliberate. The thresholds were learned from the samples before the gap, and a
+machine being off overnight does not make them wrong. The card then shows:
+
+```
+⚠️ 之后检测到中断约 18 小时，推荐值来自中断前的数据。仍然可用，点「重新采集」可更新。
+```
+
+Pressing Re-collect clears the mark. An applied or dismissed baseline is never touched.
 
 ## History
 

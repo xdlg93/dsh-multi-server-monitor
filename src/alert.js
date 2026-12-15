@@ -33,10 +33,14 @@ export const DEFAULT_THRESHOLDS = {
   'disk.io_await': { warn: 20, crit: 100 },
   // RAID 健康：降级和坏盘是「已经出事」，任意值即严重；
   // 重建和温度是「可能出事」，用 warning。
-  'raid.vd_degraded': { warn: 1, crit: 1 },
-  'raid.pd_failed': { warn: 1, crit: 1 },
-  'raid.rebuild_active': { warn: 1, crit: null },
-  'raid.temp': { warn: 60, crit: 75 },
+  // for_samples: 1 —— 坏盘是离散事件，不是抖动的仪表值，等 5 个样本没有意义
+  // hysteresis_pct: 0 —— 0/1 指标上的百分比滞回永远不成立（0 < 1-5 恒为假），
+  //                      不设 0 的话告警永远不会恢复
+  // notify_recovery: true —— 换盘/重建完成是重要事件，恢复要推
+  'raid.vd_degraded': { warn: 1, crit: 1, for_samples: 1, hysteresis_pct: 0, notify_recovery: true },
+  'raid.pd_failed': { warn: 1, crit: 1, for_samples: 1, hysteresis_pct: 0, notify_recovery: true },
+  'raid.rebuild_active': { warn: 1, crit: null, for_samples: 1, hysteresis_pct: 0, notify_recovery: true },
+  'raid.temp': { warn: 60, crit: 75, notify_recovery: true },
 }
 
 export const METRIC_LABELS = {
@@ -250,6 +254,10 @@ export function evaluate(rec, config, st) {
     if (!th) continue
     const { warn, crit } = th
     if (warn === null && crit === null) continue
+    // 单项可覆盖全局策略：离散事件（坏盘）不该等 5 个样本，
+    // 0/1 指标也不该用百分比滞回
+    const needSamples = Math.max(1, Number(th.for_samples ?? forSamples))
+    const hyst = Number(th.hysteresis_pct ?? hysteresis)
 
     let level = null
     let limit = null
@@ -274,7 +282,7 @@ export function evaluate(rec, config, st) {
 
       const cooled = !e.last_push || (now - new Date(e.last_push).getTime()) >= cooldownMs
 
-      if (e.state === 'ok' && e.consecutive >= forSamples) {
+      if (e.state === 'ok' && e.consecutive >= needSamples) {
         e.state = 'firing'
         e.level = level
         e.since = e.since || nowIso()
@@ -289,8 +297,11 @@ export function evaluate(rec, config, st) {
       e.last_value = value
       if (e.state === 'firing') {
         const base = e.last_limit ?? warn ?? crit ?? 0
-        if (value < base - hysteresis) {
-          recovered.push({ key, value, limit: base, since: e.since, level: e.level })
+        if (value < base - hyst) {
+          recovered.push({
+            key, value, limit: base, since: e.since, level: e.level,
+            notify: Boolean(th.notify_recovery ?? cfg.notify_recovery),
+          })
           e.state = 'ok'
           e.level = null
           e.since = null
@@ -306,6 +317,62 @@ export function evaluate(rec, config, st) {
 // 归因
 // ---------------------------------------------------------------------------
 
+/** RAID 状态的中文说法，和看板保持一致。 */
+const RAID_STATE_ZH = {
+  Optimal: '正常',
+  Degraded: '降级',
+  'Partially Degraded': '部分降级',
+  Offline: '离线',
+  Rebuild: '重建中',
+  Recovery: '恢复中',
+}
+
+/**
+ * RAID 告警的归因：说清「哪一组阵列、哪一块盘」。
+ *
+ * 返回结构和进程归因保持一致（units + single_cause），
+ * 这样推送与事故记录的渲染逻辑不用分叉。
+ */
+export function attributeRaid(rec, base) {
+  const raid = rec?.raid || null
+  const units = []
+  const add = (name, detail, value) => units.push({ unit: 'raid', name, type: 'raid', value, detail })
+
+  if (base === 'raid.pd_failed' && raid) {
+    const pd = raid.physical || {}
+    // 有具体盘号就逐个列出，没有就给总数
+    const bad = (raid.failed_drives || [])
+    if (bad.length) {
+      for (const d of bad.slice(0, 5)) add(d, '离线', 1)
+    } else {
+      add(`${pd.failed || 0} 块盘离线`, `${pd.online ?? '?'} / ${pd.total ?? '?'} 在线`, pd.failed || 0)
+    }
+  } else if (base === 'raid.vd_degraded' && raid) {
+    for (const v of (raid.vds || [])) {
+      if (v.state && v.state !== 'Optimal') {
+        const name = v.name || `${v.dg}/${v.vd}`
+        add(name, RAID_STATE_ZH[v.state] || v.state, 1)
+      }
+    }
+    if (units.length === 0) add('虚拟盘异常', '状态非 Optimal', 1)
+  } else if (base === 'raid.rebuild_active' && raid) {
+    const pct = raid.physical?.rebuild_pct
+    add('重建中', pct === null || pct === undefined ? '进度未知' : `${pct}%`, pct ?? 0)
+  } else if (base === 'raid.temp' && raid) {
+    add('控制器', `${raid.temp_c}°C`, raid.temp_c ?? 0)
+  } else {
+    add('RAID', base, 0)
+  }
+
+  return {
+    field: 'raid',
+    value_field: 'value',
+    units: units.slice(0, 5),
+    top_share_pct: null,
+    single_cause: units.length === 1,
+  }
+}
+
 /**
  * 为一个告警找出「谁导致的」。
  * 返回 { units, top_share_pct, single_cause }。
@@ -313,6 +380,9 @@ export function evaluate(rec, config, st) {
  */
 export function attribute(rec, key) {
   const base = baseName(key)
+  // RAID 类告警和进程无关：坏盘不是 python3 干的。
+  // 直接返回阵列/磁盘位置，别让它落到 cpu_units 上。
+  if (base.startsWith('raid.')) return attributeRaid(rec, base)
   const field = ATTR_FIELD[base] || 'cpu_units'
   let units = rec.attr?.[field] || []
   const obj = objectOf(key)
@@ -392,6 +462,27 @@ function fmt(v) {
 }
 
 /** 渲染推送正文。控制在 600 字内，一条看完。 */
+/**
+ * 恢复通知。
+ *
+ * 只推那些标了 notify 的项：换盘、重建完成值得知道，
+ * CPU 从 90% 掉回 40% 不值得半夜发一条。
+ */
+export function renderRecoveryMessage(recovered, host) {
+  if (!recovered || recovered.length === 0) return null
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  const when = `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+  const lines = [`✅ [${host}] 已恢复  ${when}`]
+  for (const r of recovered.slice(0, 6)) {
+    const label = METRIC_LABELS[baseName(r.key)] || r.key
+    const held = r.since ? Math.round((Date.now() - new Date(r.since).getTime()) / 60000) : null
+    lines.push(`   ${label}  当前 ${fmt(r.value)}${held !== null ? `（持续 ${held} 分钟）` : ''}`)
+  }
+  if (recovered.length > 6) lines.push(`   …另有 ${recovered.length - 6} 项`)
+  return lines.join('\n')
+}
+
 export function renderMessage(firing, attrs, host) {
   const rank = { critical: 2, warning: 1 }
   const sorted = [...firing].sort((a, b) => rank[b.level] - rank[a.level])
@@ -409,6 +500,12 @@ export function renderMessage(firing, attrs, host) {
 
     const at = attrs[a.key]
     const u = at?.units?.[0]
+    if (at?.field === 'raid') {
+      // RAID 的「谁」是阵列或磁盘位置，不是进程
+      const parts = (at.units || []).slice(0, 3).map((x) => `${x.name}${x.detail ? `（${x.detail}）` : ''}`)
+      if (parts.length) lines.push(`   位置：${parts.join('、')}`)
+      continue
+    }
     if (u) {
       if (at.single_cause) {
         let s = `   主因：${u.name}`

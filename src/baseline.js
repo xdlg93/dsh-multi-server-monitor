@@ -537,6 +537,25 @@ function emptyResult(minHours, now, reason) {
  *     但加起来 6 小时，覆盖率掉到 75%，基线照样完不成。
  * 5 小时对应覆盖率 79%，正好卡在 80% 的门槛下方。
  */
+/**
+ * 检测到采集中断后该做什么。
+ *
+ * 三种结果：
+ *   'none'        不用处理（没有中断，或基线已应用/已忽略）
+ *   'mark-stale'  已经出过结果：保留推荐值，只标记可能过时
+ *   'restart'     还在采集期：这段窗口不可用，重新计时
+ *
+ * 之所以把判断抽成纯函数：这段逻辑踩过坑——已完成的基线被之后的中断
+ * 清空，用户辛苦等 24 小时的推荐值一夜之间消失。现在有测试守着。
+ */
+export function baselineInterruptionAction(bs, gaps) {
+  if (!bs || !bs.startAt) return 'none'
+  if (bs.status === 'applied' || bs.status === 'dismissed') return 'none'
+  if (!gaps || !gaps.interrupted) return 'none'
+  if (bs.status === 'ready' || bs.result?.ready) return 'mark-stale'
+  return 'restart'
+}
+
 export const BASELINE_GAP_MS = 3 * 60 * 60 * 1000
 export const BASELINE_TOTAL_GAP_MS = 5 * 60 * 60 * 1000
 
