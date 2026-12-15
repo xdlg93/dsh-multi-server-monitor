@@ -5,8 +5,8 @@
     "zh": "DSH 服务器监控"
   },
   "description": {
-    "en": "Watch the Linux server your DSH runs on and get told which service caused the spike.",
-    "zh": "监控 DSH 所在服务器，超阈值时告诉你是哪个服务导致的。"
+    "en": "Monitor the Linux machines your DSH can reach, local and over SSH, and get told which service caused the spike.",
+    "zh": "监控 DSH 能访问的 Linux 主机，本机与远程 SSH 均可；超阈值时告诉你是哪个服务导致的。"
   },
   "metadata": {
     "keywords": [
@@ -16,7 +16,10 @@
       "server",
       "cpu",
       "gpu",
-      "alert"
+      "alert",
+      "ssh",
+      "multi-host",
+      "raid"
     ]
   },
   "plugins": [
@@ -27,8 +30,8 @@
         "zh": "服务器监控"
       },
       "description": {
-        "en": "Monitors the CPU, memory, GPU, disk and network of the server DSH runs on. When a threshold is breached it names the container, systemd service or process responsible and pushes an alert through DSH-IM. Works right after installation.",
-        "zh": "监控 DSH 所在服务器的 CPU、内存、GPU、磁盘与网络。超阈值时自动定位到具体的容器、systemd 服务或进程，并通过 DSH-IM 推送告警。装好即用。"
+        "en": "Monitors CPU, memory, GPU, disk, network and RAID on the machine DSH runs on and on any Linux host it can reach over SSH. When a threshold is breached it names the container, systemd service or process responsible and pushes an alert through DSH-IM. RAID health covers mdadm arrays and MegaRAID controllers; remote hosts need only SSH key login.",
+        "zh": "监控 DSH 所在机器，以及任何可通过 SSH 访问的 Linux 主机的 CPU、内存、GPU、磁盘、网络与 RAID。超阈值时自动定位到具体的容器、systemd 服务或进程，并通过 DSH-IM 推送告警。RAID 覆盖 mdadm 软阵列与 MegaRAID 硬阵列；远程主机只需 SSH 免密登录。"
       },
       "icon": "icons/dsh-multi-server-monitor.png",
       "author": "xdlg93",
@@ -54,6 +57,20 @@
         ]
       },
       "versions": [
+        {
+          "version": "0.1.9",
+          "publishTimestamp": 1797329421,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xdlg93/dsh-multi-server-monitor",
+            "commit": "418b8d894664afb1522ae853aac917bddd62728c"
+          },
+          "engines": {
+            "dsh": "^0.2.3-alpha.2 || ^0.3.0-rc.1"
+          },
+          "tgz": "https://xdlg93.github.io/dsh-multi-server-monitor/pkg/dsh-multi-server-monitor-0.1.9.tgz",
+          "tgzSha256": "13697727c23af5e847a4d1e6e7df0f3b74f9d3336c0cf02870663a206b464a0a"
+        },
         {
           "version": "0.1.8",
           "publishTimestamp": 1797314501,
