@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.10
+
+### Fixed
+
+- A host sampling every 180 seconds never finished its baseline. The sample
+  gate was a fixed 720, which is 24 hours divided by 120 seconds — the
+  effective interval back when the scheduler ran at double speed. At 180
+  seconds 24 hours yields 480 samples, so 477 with 99.4% coverage still read
+  as "样本不足：477 / 720". The gate is now the smaller of 720 and 80% of what
+  the interval can deliver, and the card shows the derived number and the
+  interval behind it.
+- The cached baseline result kept the old threshold after the fix, so the
+  change looked like it had not applied. `BASELINE_ALGO_VERSION` is now 3,
+  which forces a recompute.
+
 ## 0.1.9
 
 ### Added
