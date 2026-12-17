@@ -146,7 +146,7 @@ window.__ModuleLoader__.load({
       baselineRestarting: '正在重新采集…',
       baselineChanged: '{n} 项与当前不同',
       baselineProgress: '已采集 {done} / {total} 小时（{pct}%）',
-      baselineSamples: '样本 {n} / {expect}（覆盖率 {cov}%）',
+      baselineSamples: '样本 {n} / {expect}（覆盖率 {cov}%）· 门槛 {min}（按 {sec} 秒间隔推导）',
       baselineEta: '还需 {h} 小时，预计 {eta} 完成',
       baselineApply: '应用推荐（{n} 项，其中 {changed} 项有变化）',
       baselineApplyOne: '应用',
@@ -306,7 +306,7 @@ window.__ModuleLoader__.load({
       baselineRestarting: 'Restarting baseline…',
       baselineChanged: '{n} differ from current',
       baselineProgress: '{done} / {total} hours collected ({pct}%)',
-      baselineSamples: '{n} / {expect} samples ({cov}% coverage)',
+      baselineSamples: '{n} / {expect} samples ({cov}% coverage) · needs {min} (derived from the {sec}s interval)',
       baselineEta: '{h} hours left, ready around {eta}',
       baselineApply: 'Apply recommendations ({n}, {changed} change)',
       baselineApplyOne: 'Apply',
@@ -1069,7 +1069,13 @@ window.__ModuleLoader__.load({
           h('div', { style: { ...S.bar, marginTop: 0, height: '6px' } },
             h('div', { style: S.barFill(pct) })),
           h('div', { style: S.small }, t('baselineSamples', {
-            n: res.samples ?? 0, expect: res.expected_samples ?? 0, cov: res.coverage_pct ?? 0,
+            n: res.samples ?? 0,
+            expect: res.expected_samples ?? 0,
+            cov: res.coverage_pct ?? 0,
+            // 门槛按这台机器的采集间隔推导，不是固定 720：
+            // 180 秒间隔 24 小时只有 480 条，固定门槛会让它永远「样本不足」
+            min: res.min_samples ?? 0,
+            sec: res.actual_interval_seconds ?? 0,
           })),
           remainH > 0 ? h('div', { style: S.small }, t('baselineEta', { h: remainH.toFixed(1), eta })) : null,
           res.reason && remainH <= 0 ? h('div', { style: S.notice }, res.reason) : null,

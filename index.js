@@ -209,8 +209,10 @@ export async function apply(ctx, config) {
   // 机器负载模式变了，由用户主动点「重新采集」来更新。
   // ------------------------------------------------------------------
 
-  // 算法版本：改动推荐逻辑时递增，旧缓存自动失效
-  const BASELINE_ALGO_VERSION = 2
+  // 算法版本：改动基线计算逻辑时必须 +1。
+  // 不 bump 的话旧缓存会原样返回，新逻辑看起来「没生效」——实测踩到过。
+  //   2 → 3：样本门槛从固定 720 改成按采集间隔推导（180 秒的机器永远达不到 720）
+  const BASELINE_ALGO_VERSION = 3
 
   const BASELINE_DEFAULT = {
     startAt: null,        // 固定窗口起点（毫秒）

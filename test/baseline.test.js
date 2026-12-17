@@ -482,3 +482,72 @@ test('18 小时的间隔会被判为中断', async () => {
   assert.ok(gaps.interrupted)
   assert.ok(gaps.maxGap >= 18 * 3600000)
 })
+
+test('样本门槛按采集间隔推导，不写死 720', async () => {
+  // 实际故障：180 秒间隔的机器 24 小时最多 480 条，固定门槛 720 永远达不到，
+  // 看板一直显示「样本不足：477 / 720」，明明覆盖率 99.4%。
+  const { minSamplesFor } = await import('../src/baseline.js')
+
+  // 60 秒：理论 1440，门槛仍是 720（和旧行为一致）
+  assert.equal(minSamplesFor(1440), 720)
+  // 120 秒：理论 720，门槛 576
+  assert.equal(minSamplesFor(720), 576)
+  // 180 秒：理论 480，门槛 384（477 条就能过）
+  assert.equal(minSamplesFor(480), 384)
+  // 300 秒：理论 288，门槛 230
+  assert.equal(minSamplesFor(288), 230)
+  // 900 秒：理论 96，门槛 77
+  assert.equal(minSamplesFor(96), 77)
+  // 异常输入退回上限，不抛错
+  assert.equal(minSamplesFor(0), 720)
+  assert.equal(minSamplesFor(null), 720)
+})
+
+test('180 秒间隔、477 个样本的窗口可以就绪', async () => {
+  // 用 code 主机的真实形态造数据：24 小时、每 180 秒一条，共 480 条（少 3 条）
+  const { mkdtemp, mkdir, writeFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { computeBaseline } = await import('../src/baseline.js')
+
+  const dir = await mkdtemp(join(tmpdir(), 'bl-180-'))
+  await mkdir(join(dir, 'metrics'), { recursive: true })
+
+  const startAt = Date.now() - 25 * 3600000
+  const lines = []
+  for (let i = 0; i < 477; i += 1) {
+    const ts = startAt + i * 180000
+    lines.push(JSON.stringify({
+      ts_ms: ts,
+      cpu: { util_pct: 20 + (i % 5), iowait_pct: 1, steal_pct: 0 },
+      mem: { used_pct: 30 }, load: { per_core: 0.4 },
+      disks: [], gpu: [], attr: {},
+    }))
+  }
+  // 文件名必须带本地日期：窗口挑选靠文件名里的日期，用 'metrics-x.jsonl' 会被过滤掉
+  const d = new Date(startAt)
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  await writeFile(join(dir, 'metrics', `metrics-${day}.jsonl`), lines.join('\n'))
+
+  const r = await computeBaseline({ dataDir: dir, startAt, minHours: 24, intervalSeconds: 180 })
+  assert.equal(r.actual_interval_seconds, 180)
+  assert.equal(r.min_samples, 384, '门槛应按 180 秒推导为 384')
+  assert.equal(r.ready, true, `477 条应达标，实际 ${r.reason}`)
+
+  await rm(dir, { recursive: true, force: true })
+})
+
+test('改了基线算法必须 bump 缓存版本号', async () => {
+  // 实际故障：样本门槛改好了，但旧缓存带着 algo_version:2 原样返回，
+  // 看板继续显示「门槛 720」，让人以为改动没生效。
+  const { readFile } = await import('node:fs/promises')
+  const { fileURLToPath } = await import('node:url')
+  const { dirname, join } = await import('node:path')
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const src = await readFile(join(root, 'index.js'), 'utf8')
+
+  const m = /BASELINE_ALGO_VERSION = (\d+)/.exec(src)
+  assert.ok(m, '应能读到算法版本号')
+  // 门槛改成按间隔推导那次把版本从 2 提到 3；低于 3 说明缓存不会失效
+  assert.ok(Number(m[1]) >= 3, `算法版本应 >= 3，实际 ${m[1]}`)
+})

@@ -236,6 +236,27 @@ Only entries marked `notify_recovery` push a recovery message, which is why a CP
 back to normal stays quiet. Turning on the global `notify_recovery` setting pushes recovery for
 every metric.
 
+### How many samples are enough
+
+The gate scales with the sampling interval instead of being a fixed number. It takes the smaller
+of 720 and 80% of what the interval can physically deliver in 24 hours:
+
+| Interval | Samples in 24 h | Threshold |
+|---|---|---|
+| 30 s | 2880 | 720 |
+| 60 s | 1440 | 720 |
+| 120 s | 720 | 576 |
+| 180 s | 480 | 384 |
+| 300 s | 288 | 230 |
+
+The 80% factor matches `BASELINE_MIN_COVERAGE`, so the sample gate and the coverage gate agree
+instead of contradicting each other.
+
+A fixed 720 was wrong: it is 24 hours divided by 120 seconds, which was the effective interval
+before the scheduler bug was fixed. Once hosts really sampled at 180 seconds, 24 hours produced
+480 samples and the fixed threshold could never be met — the card sat at "样本不足：477 / 720"
+with 99.4% coverage. The card now shows the derived threshold and the interval it came from.
+
 ### Restarts and gaps
 
 The baseline window is 24 hours of wall clock from `startAt`. A short restart changes nothing —

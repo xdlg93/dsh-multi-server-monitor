@@ -25,7 +25,35 @@ import { localDayOf } from './day.js'
 export const BASELINE_MIN_HOURS = 24
 
 /** 至少要有这么多个采样点，否则分位数没有意义。 */
+/**
+ * 样本数门槛的上限。
+ *
+ * 720 = 24 小时 ÷ 120 秒，是按「两分钟采一次」算出来的。但它不能当成固定门槛：
+ * 采集间隔 180 秒的机器 24 小时最多 480 条，永远达不到 720，会一直卡在
+ * 「样本不足」——实测踩到过。
+ *
+ * 真正的门槛按理论样本数推导，见 minSamplesFor()。这个常量只用来封顶，
+ * 保证快机器（60 秒）仍然要求足够多的样本。
+ */
 export const BASELINE_MIN_SAMPLES = 720
+
+/**
+ * 这台机器实际需要多少样本。
+ *
+ * 取「理论上限的 80%」和「720」的较小值：
+ *   - 60 秒间隔 → 理论 1440 → 需要 720（和旧行为一致）
+ *   - 120 秒间隔 → 理论 720  → 需要 576
+ *   - 180 秒间隔 → 理论 480  → 需要 384
+ *   - 900 秒间隔 → 理论 96   → 需要 77
+ *
+ * 0.8 与 BASELINE_MIN_COVERAGE 对齐，让「样本数」和「覆盖率」两个门槛
+ * 用同一个标准，不再互相矛盾。
+ */
+export function minSamplesFor(fullExpected) {
+  const expected = Number(fullExpected)
+  if (!Number.isFinite(expected) || expected <= 0) return BASELINE_MIN_SAMPLES
+  return Math.min(BASELINE_MIN_SAMPLES, Math.round(expected * BASELINE_MIN_COVERAGE / 100))
+}
 
 /** 覆盖率下限：采集器中途停过就会低于这个值，此时不建议用这批数据。 */
 export const BASELINE_MIN_COVERAGE = 80
@@ -404,8 +432,11 @@ export async function computeBaseline(opts) {
     ? Math.round((all.length / elapsedExpected) * 1000) / 10
     : 0
   // 就绪 = 时间满了 + 样本数够 + 覆盖率达标（采集器中途停过就重来）
+  // 门槛按这台机器的理论样本数推导，不能写死：180 秒间隔的机器 24 小时
+  // 只有 480 条，用固定 720 会永远判「样本不足」
+  const minSamples = minSamplesFor(fullExpected)
   const ready = elapsedHours >= minHours
-    && all.length >= BASELINE_MIN_SAMPLES
+    && all.length >= minSamples
     && coverage >= BASELINE_MIN_COVERAGE
   const spanHours = elapsedHours
   const first = all.length > 0 ? all[0].ts_ms : startAt
@@ -445,7 +476,7 @@ export async function computeBaseline(opts) {
 
   return {
     ready,
-    reason: buildReason({ ready, spanHours, minHours, samples: all.length, coverage }),
+    reason: buildReason({ ready, spanHours, minHours, samples: all.length, coverage, minSamples }),
     // 进度信息给看板画进度条
     progress_pct: Math.min(100, Math.round((spanHours / minHours) * 1000) / 10),
     start_at: new Date(startAt).toISOString(),
@@ -461,7 +492,8 @@ export async function computeBaseline(opts) {
     coverage_pct: coverage,
     first_sample: new Date(first).toISOString(),
     last_sample: new Date(last).toISOString(),
-    min_samples: BASELINE_MIN_SAMPLES,
+    // 这台机器实际需要的样本数（按间隔推导），看板据此显示「门槛按 X 秒推导」
+    min_samples: minSamples,
     min_coverage: BASELINE_MIN_COVERAGE,
     stats,
     recommendations,
@@ -493,14 +525,14 @@ export function medianInterval(records, fallbackSeconds = 60) {
 }
 
 /** 用一句话说清当前状态，给看板直接显示。 */
-function buildReason({ ready, spanHours, minHours, samples, coverage }) {
+function buildReason({ ready, spanHours, minHours, samples, coverage, minSamples = BASELINE_MIN_SAMPLES }) {
   if (ready) return `已采集 ${spanHours.toFixed(1)} 小时 · ${samples} 个样本 · 覆盖率 ${coverage}%`
   if (spanHours < minHours) {
     return `还需采集 ${(minHours - spanHours).toFixed(1)} 小时`
       + `（已 ${spanHours.toFixed(1)} / ${minHours} 小时）`
   }
-  if (samples < BASELINE_MIN_SAMPLES) {
-    return `样本不足：${samples} / ${BASELINE_MIN_SAMPLES}`
+  if (samples < minSamples) {
+    return `样本不足：${samples} / ${minSamples}`
   }
   return `覆盖率不足：${coverage}%（需要 ${BASELINE_MIN_COVERAGE}%），采集器可能中断过，建议重新采集`
 }
