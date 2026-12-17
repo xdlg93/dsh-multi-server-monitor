@@ -6,7 +6,7 @@
   },
   "description": {
     "en": "Monitor the Linux machines your DSH can reach, local and over SSH, and get told which service caused the spike.",
-    "zh": "监控 DSH 能访问的 Linux 主机，本机与远程 SSH 均可；超阈值时告诉你是哪个服务导致的。"
+    "zh": "监控 DSH 能访问的 Linux 主机，本机与远程 SSH 均可；超阈值时告诉你哪个服务导致的。"
   },
   "metadata": {
     "keywords": [
@@ -57,6 +57,20 @@
         ]
       },
       "versions": [
+        {
+          "version": "0.1.10",
+          "publishTimestamp": 1797514101,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xdlg93/dsh-multi-server-monitor",
+            "commit": "ec50e8f78888d91e141218f0668e89e79221d3f9"
+          },
+          "engines": {
+            "dsh": "^0.2.3-alpha.2 || ^0.3.0-rc.1"
+          },
+          "tgz": "https://xdlg93.github.io/dsh-multi-server-monitor/pkg/dsh-multi-server-monitor-0.1.10.tgz",
+          "tgzSha256": "032f4898ddbc72572acafc8ce0b6f7c6979c6cb4e8525752c4055bcaf37940a5"
+        },
         {
           "version": "0.1.9",
           "publishTimestamp": 1797329421,
@@ -168,20 +182,6 @@
           },
           "tgz": "https://xdlg93.github.io/dsh-multi-server-monitor/pkg/dsh-multi-server-monitor-0.1.2.tgz",
           "tgzSha256": "dcc4b3fa0e2bfc3ac5396d4404a9c13c3d15b5dc4dd753bb0f5fa552efaf1b9a"
-        },
-        {
-          "version": "0.1.10",
-          "publishTimestamp": 1797513979,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/xdlg93/dsh-multi-server-monitor",
-            "commit": "ec50e8f78888d91e141218f0668e89e79221d3f9"
-          },
-          "engines": {
-            "dsh": "^0.2.3-alpha.2 || ^0.3.0-rc.1"
-          },
-          "tgz": "https://xdlg93.github.io/dsh-multi-server-monitor/pkg/dsh-multi-server-monitor-0.1.10.tgz",
-          "tgzSha256": "032f4898ddbc72572acafc8ce0b6f7c6979c6cb4e8525752c4055bcaf37940a5"
         },
         {
           "version": "0.1.1",

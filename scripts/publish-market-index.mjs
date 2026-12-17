@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { compareSemverDesc } from './semver.mjs';
 
 const root = resolve(import.meta.dirname, '..');
 const args = process.argv.slice(2);
@@ -57,10 +58,10 @@ versions.push({
   tgz: `https://xdlg93.github.io/dsh-multi-server-monitor/pkg/dsh-multi-server-monitor-${manifest.version}.tgz`,
   ...(tarballDigest === null ? {} : { tgzSha256: tarballDigest }),
 });
-// 市场要求版本按 SemVer 降序；同构条目直接逆序字符串比较即可。
-versions.sort((left, right) => (left.version === right.version
-  ? 0
-  : (left.version > right.version ? -1 : 1)));
+// 市场要求版本按 SemVer 降序。
+// 不能直接比字符串："0.1.10" < "0.1.9"，十位数一出现顺序就错，
+// 把 0.1.10 排在 0.1.9 后面，客户端按第一条取最新版就会装到旧版本。
+versions.sort((left, right) => compareSemverDesc(left.version, right.version));
 
 const index = {
   format: 1,
