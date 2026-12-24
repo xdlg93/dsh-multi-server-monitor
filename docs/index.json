@@ -6,7 +6,7 @@
   },
   "description": {
     "en": "Monitor the Linux machines your DSH can reach, local and over SSH, and get told which service caused the spike.",
-    "zh": "监控 DSH 能访问的 Linux 主机，本机与远程 SSH 均可；超阈值时告诉你哪个服务导致的。"
+    "zh": "监控 DSH 能访问的 Linux 主机，本机与远程 SSH 均可；超阈值时告诉你是哪个服务导致的。"
   },
   "metadata": {
     "keywords": [
@@ -57,6 +57,20 @@
         ]
       },
       "versions": [
+        {
+          "version": "0.1.11",
+          "publishTimestamp": 1798085593,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/xdlg93/dsh-multi-server-monitor",
+            "commit": "0b0274db1f55a29de188ae7eed2702495165ef7f"
+          },
+          "engines": {
+            "dsh": ">=0.2.3-alpha.2 <0.5.0"
+          },
+          "tgz": "https://xdlg93.github.io/dsh-multi-server-monitor/pkg/dsh-multi-server-monitor-0.1.11.tgz",
+          "tgzSha256": "6892be859aa29055c2cf38b6019d87126e0a9d6220ff33331bde745287ce1d8b"
+        },
         {
           "version": "0.1.10",
           "publishTimestamp": 1797514101,
