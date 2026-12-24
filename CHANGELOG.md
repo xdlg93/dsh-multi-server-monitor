@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.11
+
+### Changed
+
+- `engines.dsh` is now one range, `>=0.2.3-alpha.2 <0.5.0`, instead of a union
+  of three caret ranges. The old form stopped at `^0.4.0-alpha.1`, so every
+  DSH update past 0.4.0-alpha.1 was rejected as incompatible even though only
+  the declaration was stale. Nothing in the plugin changed; this is the range
+  catching up with reality.
+
+### Added
+
+- A test that checks the declaration with the same call DSH uses
+  (`semver.satisfies(version, range, { includePrerelease: true })`), covering
+  the accepted and rejected edges, and asserting that the DSH version actually
+  installed on this machine satisfies the range.
+
 ## 0.1.10
 
 ### Fixed
