@@ -96,6 +96,20 @@ test('parseMeta 读出时间戳、核数与能力开关', () => {
   assert.equal(m.docker, true)
 })
 
+test('parseMeta 识别远端 vnstat 能力', () => {
+  const m = R.parseMeta([
+    '1796224631788', '8', '1000', '0', '0', '0', '0',
+    '1', 'vnStat 2.10 by Teemu Toivola', 'Available interfaces: enp1s0', 'enp1s0',
+  ].join('\n'))
+  assert.equal(m.vnstat.available, true)
+  assert.equal(m.vnstat.version, '2.10')
+  assert.deepEqual(m.vnstat.interfaces, ['enp1s0'])
+  assert.equal(m.vnstat.default_interface, 'enp1s0')
+  // 老版本远端脚本没有这几行时按不可用处理，不能报错
+  const old = R.parseMeta('1796224631788\n8\n1000\n0\n0\n0\n0')
+  assert.equal(old.vnstat.available, false)
+})
+
 test('parseMeta 兼容只给秒的 date', () => {
   const m = R.parseMeta('1796224631\n8\n1000\n0\n0\n0\n0')
   assert.equal(m.ts_ms, 1796224631000, '秒要换算成毫秒')

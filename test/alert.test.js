@@ -10,7 +10,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  evaluate, attribute, renderMessage, renderRecoveryMessage, DEFAULT_THRESHOLDS,
+  evaluate, attribute, renderMessage, renderRecoveryMessage, DEFAULT_THRESHOLDS, extractMetrics,
 } from '../src/alert.js'
 
 // ---------------------------------------------------------------------------
@@ -98,4 +98,32 @@ test('恢复通知只列被标记的项', () => {
   ], 'train')
   assert.ok(msg.includes('已恢复'))
   assert.ok(msg.includes('RAID 坏盘'))
+})
+
+
+test('流量配额告警：归因到网卡，不落到进程', () => {
+  const rec = {
+    ts_ms: Date.now(),
+    attr: { cpu_units: [{ unit: 'svc', name: 'python3', type: 'process', cpu_cores: 9 }] },
+    traffic: {
+      interface: 'enp1s0', direction: 'tx', used_bytes: 1620000000000,
+      quota_bytes: 2e12, quota_pct: 81, estimate_bytes: 2.1e12, estimate_pct: 105,
+    },
+  }
+  const at = attribute(rec, 'traffic.quota_pct')
+  assert.equal(at.field, 'traffic')
+  assert.ok(at.units[0].detail.includes('出站'), at.units[0].detail)
+  const msg = renderMessage(
+    [{ key: 'traffic.quota_pct', level: 'warning', value: 81, limit: 80 }],
+    { 'traffic.quota_pct': at },
+    'vps',
+  )
+  assert.ok(msg.includes('位置：enp1s0'), msg)
+  assert.ok(!msg.includes('python3'), '不能把进程当原因')
+})
+
+test('流量配额指标从采集记录中抽出', () => {
+  const rec = { ts_ms: Date.now(), traffic: { quota_pct: 81, used_bytes: 1, quota_bytes: 2 } }
+  const map = Object.fromEntries(extractMetrics(rec).map(([k, v]) => [k, v]))
+  assert.equal(map['traffic.quota_pct'], 81)
 })

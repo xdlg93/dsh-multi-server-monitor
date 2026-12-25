@@ -11,6 +11,7 @@
 
 import { readFile, writeFile, mkdir, readdir, unlink } from 'node:fs/promises'
 import { raidMetrics } from './raid.js'
+import { vnstatMetrics, formatBytesDecimal } from './vnstat.js'
 import { join } from 'node:path'
 
 export const DEFAULT_THRESHOLDS = {
@@ -41,6 +42,8 @@ export const DEFAULT_THRESHOLDS = {
   'raid.pd_failed': { warn: 1, crit: 1, for_samples: 1, hysteresis_pct: 0, notify_recovery: true },
   'raid.rebuild_active': { warn: 1, crit: null, for_samples: 1, hysteresis_pct: 0, notify_recovery: true },
   'raid.temp': { warn: 60, crit: 75, notify_recovery: true },
+  // 流量配额：按已用百分比告警；估算值只在看板展示，不拿来触发（月初估算噪声大）
+  'traffic.quota_pct': { warn: 80, crit: 95 },
 }
 
 export const METRIC_LABELS = {
@@ -65,6 +68,7 @@ export const METRIC_LABELS = {
   'raid.pd_failed': 'RAID 坏盘',
   'raid.rebuild_active': 'RAID 重建中',
   'raid.temp': 'RAID 控制器温度',
+  'traffic.quota_pct': '流量配额',
 }
 
 /** 哪类指标去看哪个归因维度。 */
@@ -133,6 +137,8 @@ export function extractMetrics(rec) {
   // RAID 健康：降级/失败盘立即告警，重建与温度用 warning。
   // 没有 RAID 数据时 raidMetrics 返回空数组，不影响其他指标。
   for (const [key, val, ctx] of raidMetrics(rec.raid)) add(key, val, ctx)
+  // 流量配额（vnstat）：只配置了配额且读到数据时才产生
+  for (const [key, val, ctx] of vnstatMetrics(rec.traffic)) add(key, val, ctx)
   add('swap.used_pct', mem.swap_used_pct)
 
   for (const d of rec.disks || []) {
@@ -378,11 +384,47 @@ export function attributeRaid(rec, base) {
  * 返回 { units, top_share_pct, single_cause }。
  * 单一主因 < 40% 时不硬编一个背锅的。
  */
+/**
+ * 流量配额告警的归因：说清网卡、已用/配额与估算。
+ * 与 RAID 一样，和进程无关，不能落到 cpu_units 上。
+ */
+export function attributeTraffic(rec) {
+  const tr = rec?.traffic || {}
+  const dir = tr.direction === 'rx' ? '入站' : tr.direction === 'total' ? '合计' : '出站'
+  const used = tr.used_bytes
+  const quota = tr.quota_bytes
+  const est = tr.estimate_bytes
+  let detail = ''
+  if (quota) {
+    detail = `${dir} ${formatBytesDecimal(used)} / ${formatBytesDecimal(quota)}`
+    if (est !== null && est !== undefined) {
+      detail += ` · 预估月底 ${formatBytesDecimal(est)}`
+    }
+  } else if (used !== null && used !== undefined) {
+    detail = `${dir} ${formatBytesDecimal(used)}`
+  }
+  const units = [{
+    unit: 'traffic',
+    name: tr.interface || '流量',
+    type: 'traffic',
+    value: tr.quota_pct ?? 0,
+    detail,
+  }]
+  return {
+    field: 'traffic',
+    value_field: 'value',
+    units,
+    top_share_pct: null,
+    single_cause: true,
+  }
+}
+
 export function attribute(rec, key) {
   const base = baseName(key)
   // RAID 类告警和进程无关：坏盘不是 python3 干的。
   // 直接返回阵列/磁盘位置，别让它落到 cpu_units 上。
   if (base.startsWith('raid.')) return attributeRaid(rec, base)
+  if (base.startsWith('traffic.')) return attributeTraffic(rec)
   const field = ATTR_FIELD[base] || 'cpu_units'
   let units = rec.attr?.[field] || []
   const obj = objectOf(key)
@@ -500,8 +542,8 @@ export function renderMessage(firing, attrs, host) {
 
     const at = attrs[a.key]
     const u = at?.units?.[0]
-    if (at?.field === 'raid') {
-      // RAID 的「谁」是阵列或磁盘位置，不是进程
+    if (at?.field === 'raid' || at?.field === 'traffic') {
+      // RAID / 流量的「谁」是位置或网卡，不是进程
       const parts = (at.units || []).slice(0, 3).map((x) => `${x.name}${x.detail ? `（${x.detail}）` : ''}`)
       if (parts.length) lines.push(`   位置：${parts.join('、')}`)
       continue

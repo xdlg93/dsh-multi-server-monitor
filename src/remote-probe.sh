@@ -18,6 +18,14 @@ if [ -r /sys/fs/cgroup/cgroup.controllers ]; then echo 1; else echo 0; fi
 if [ -r /proc/pressure/memory ]; then echo 1; else echo 0; fi
 if command -v nvidia-smi >/dev/null 2>&1; then echo 1; else echo 0; fi
 if command -v docker >/dev/null 2>&1; then echo 1; else echo 0; fi
+if command -v vnstat >/dev/null 2>&1; then
+  printf '1\n'
+  printf '%s\n' "$(LC_ALL=C vnstat --version 2>/dev/null | head -1)"
+  printf '%s\n' "$(LC_ALL=C vnstat --iflist 2>/dev/null | head -1)"
+  printf '%s\n' "$(ip -o route show default 2>/dev/null | awk '{print $5; exit}')"
+else
+  printf '0\n\n\n\n'
+fi
 
 EMIT CPU
 head -1 /proc/stat 2>/dev/null

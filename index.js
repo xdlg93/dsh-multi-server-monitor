@@ -20,6 +20,7 @@ import { Sampler } from './src/sampler.js'
 import { LocalHost, probeLocalCapabilities } from './src/host.js'
 import { localDay } from './src/day.js'
 import { loadHosts, saveHosts, validateHost, hostDataDir, HOST_LABEL_RE } from './src/hosts.js'
+import { readVnstat, summarizeTraffic, validateTrafficConfig, VNSTAT_TTL_MS } from './src/vnstat.js'
 import { migrateLocalData } from './src/migrate.js'
 import { SshHost, testSsh } from './src/ssh-host.js'
 import { buildTrend } from './src/trend.js'
@@ -504,6 +505,9 @@ export async function apply(ctx, config) {
       failures: 0,
       thresholds: null,   // 每台主机自己的阈值，采集后加载
       lastDurationMs: null,
+      vnstat: null,       // vnstat 采集结果（5 分钟缓存）
+      vnstatAt: 0,
+      trafficSummary: null,
     }
   }
 
@@ -592,6 +596,7 @@ export async function apply(ctx, config) {
         interval_seconds: Math.max(30, Number(entry.intervalSeconds) || (entry.kind === 'local'
           ? intervalSec
           : remoteIntervalSec)),
+        traffic: entry.traffic || null,
         last_duration_ms: rt?.lastDurationMs ?? null,
         last_ok_at: rec?.ts_ms || null,
         metrics: rec ? {
@@ -667,6 +672,47 @@ export async function apply(ctx, config) {
     }
   }
 
+  /**
+   * 刷新一台主机的走量数据。
+   *
+   * vnstat 数据库默认每 5 分钟更新一次，按主机缓存 5 分钟；
+   * 没有 vnstat 的主机不执行任何命令。失败保留上一次成功的数据。
+   */
+  async function refreshTraffic(rt, opts = {}) {
+    const now = Date.now()
+    const cfg = rt.entry.traffic || {}
+    const vnCap = (rt.caps || rt.host.caps || {}).vnstat
+    if (vnCap && vnCap.available === false) {
+      rt.vnstat = null
+      rt.trafficSummary = null
+      rt.vnstatAt = now
+      return null
+    }
+    if (!opts.force && rt.vnstat && now - rt.vnstatAt < VNSTAT_TTL_MS) {
+      rt.trafficSummary = summarizeTraffic(rt.vnstat, cfg, now)
+      return rt.vnstat
+    }
+    const data = await readVnstat(rt.host, { interface: cfg.interface }).catch(() => null)
+    rt.vnstatAt = now
+    if (!data) {
+      rt.trafficSummary = rt.vnstat ? summarizeTraffic(rt.vnstat, cfg, now) : null
+      return rt.vnstat
+    }
+    rt.vnstat = data
+    rt.trafficSummary = summarizeTraffic(data, cfg, now)
+    try {
+      await mkdir(rt.dataDir, { recursive: true })
+      const file = join(rt.dataDir, 'vnstat.json')
+      const tmp = `${file}.tmp`
+      await writeFile(tmp, JSON.stringify({ ...data, fetched_at: now }, null, 1), 'utf8')
+      const { rename } = await import('node:fs/promises')
+      await rename(tmp, file)
+    } catch {
+      // 缓存写失败不影响采集与告警
+    }
+    return data
+  }
+
   async function tick(rt) {
     if (rt.running) return
     const startedAt = Date.now()
@@ -711,6 +757,9 @@ export async function apply(ctx, config) {
         // 看板会按记录里的 source 字段如实标注口径。
         pss: Boolean(rt.caps?.can_pss) && live(config, 'enablePss', false),
       })
+      // 流量摘要（vnstat，5 分钟缓存）；没有 vnstat 时保持缺省，不影响其他指标
+      await refreshTraffic(rt).catch(() => {})
+      if (rt.trafficSummary) rec.traffic = rt.trafficSummary
       rt.lastRecord = rec
       rt.lastError = null
       rt.failures = 0
@@ -953,6 +1002,7 @@ export async function apply(ctx, config) {
           host: rt.entry.name,
           host_label: rt.entry.label || rt.entry.name,
           host_kind: rt.entry.kind,
+          traffic_config: rt.entry.traffic || null,
           hosts: hostSummaryList(),
           interval_seconds: rt.intervalSec,
           alert: {
@@ -963,6 +1013,38 @@ export async function apply(ctx, config) {
             policy: alertPolicy(),
           },
           push_log: (state.push_log || []).slice(-20),
+        })
+      },
+    },
+    {
+      /**
+       * 流量明细（vnstat）。
+       * 返回缓存里的按月/按天/5 分钟数据与配额摘要；不在这里执行 SSH。
+       */
+      path: `${ROUTE_PREFIX}/traffic`,
+      async handler(req, res) {
+        if (!isLoopback(req)) return json(res, 403, { error: 'loopback-only' })
+        const url = new URL(req.url || '/', 'http://dsh.invalid')
+        const rt = runtimeOf(url.searchParams.get('host') || '')
+        if (!rt) return json(res, 404, { error: 'unknown-host' })
+        let data = rt.vnstat
+        if (!data) {
+          try {
+            const raw = await readFile(join(rt.dataDir, 'vnstat.json'), 'utf8')
+            const parsed = JSON.parse(raw)
+            if (parsed && typeof parsed === 'object') data = parsed
+          } catch {
+            // 还没采集到缓存
+          }
+        }
+        const vnCap = (rt.caps || rt.host.caps || {}).vnstat || null
+        return json(res, 200, {
+          host: rt.entry.name,
+          available: Boolean(vnCap?.available),
+          version: vnCap?.version || null,
+          traffic_config: rt.entry.traffic || null,
+          summary: summarizeTraffic(data, rt.entry.traffic || {}),
+          detail: data || null,
         })
       },
     },
@@ -1279,6 +1361,12 @@ export async function apply(ctx, config) {
         }
 
         if (payload?.enabled !== undefined) entry.enabled = Boolean(payload.enabled)
+
+        if (payload?.traffic !== undefined) {
+          const checked = validateTrafficConfig(payload.traffic)
+          if (!checked.ok) return json(res, 422, { error: checked.error })
+          entry.traffic = checked.traffic
+        }
 
         if (payload?.intervalSeconds !== undefined) {
           const iv = payload.intervalSeconds === null || payload.intervalSeconds === ''

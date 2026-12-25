@@ -25,6 +25,7 @@ import { existsSync } from 'node:fs'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { cpus } from 'node:os'
+import { probeVnstat } from './vnstat.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -85,10 +86,11 @@ export class LocalHost {
  */
 export async function probeLocalCapabilities() {
   const host = new LocalHost(null)
-  const [nvidiaBin, dockerBin, meminfo] = await Promise.all([
+  const [nvidiaBin, dockerBin, meminfo, vnstat] = await Promise.all([
     host.exec(['sh', '-c', 'command -v nvidia-smi'], 3000),
     host.exec(['sh', '-c', 'command -v docker'], 3000),
     host.read('/proc/meminfo'),
+    probeVnstat(host),
   ])
 
   let memTotalBytes = 0
@@ -106,6 +108,7 @@ export async function probeLocalCapabilities() {
     nvidia: Boolean(nvidiaBin && nvidiaBin.trim()),
     docker: Boolean(dockerBin && dockerBin.trim()),
     raid,
+    vnstat,
     cgroup_v2: existsSync('/sys/fs/cgroup/cgroup.controllers'),
     psi: existsSync('/proc/pressure/memory'),
     ncpu: cpus().length,

@@ -81,6 +81,9 @@ export function adaptiveThresholds(spec = {}) {
     'raid.pd_failed': { warn: 1, crit: 1, for_samples: 1, hysteresis_pct: 0, notify_recovery: true },
     'raid.rebuild_active': { warn: 1, crit: null, for_samples: 1, hysteresis_pct: 0, notify_recovery: true },
     'raid.temp': { warn: 60, crit: 75, notify_recovery: true },
+
+    // 流量配额：按已用百分比告警；没有配置配额或没有 vnstat 时不产生
+    'traffic.quota_pct': { warn: 80, crit: 95 },
   }
 }
 

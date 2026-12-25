@@ -70,6 +70,7 @@ export const METRICS = {
   'gpu.mem_pct': { label: 'GPU 显存', unit: '%', pick: (r) => maxOf(r.gpu, 'mem_used_pct') },
   'gpu.temp': { label: 'GPU 温度', unit: '°C', pick: (r) => maxOf(r.gpu, 'temp_c') },
   'gpu.power_pct': { label: 'GPU 功耗', unit: '%', pick: (r) => maxOf(r.gpu, 'power_pct') },
+  'traffic.quota_pct': { label: '流量配额', unit: '%', pick: (r) => r.traffic?.quota_pct },
   'disk.used_pct': {
     label: '磁盘使用率',
     unit: '%',
@@ -190,6 +191,7 @@ function pickFields(r, want) {
   if (want.load) slim.load = { load1: r.load?.load1 }
   if (want.ncpu) slim.ncpu = r.ncpu
   if (want.mem) slim.mem = { used_pct: r.mem?.used_pct, swap_used_pct: r.mem?.swap_used_pct }
+  if (want.traffic) slim.traffic = { quota_pct: r.traffic?.quota_pct }
   if (want.net) {
     slim.net = { tcp: r.net?.tcp ? { retrans_pct: r.net.tcp.retrans_pct } : undefined }
     for (const [k, v] of Object.entries(r.net || {})) {
@@ -234,6 +236,7 @@ export async function buildTrend(opts) {
     net: wanted.some((m) => m.startsWith('net.')),
     gpu: wanted.some((m) => m.startsWith('gpu.')),
     disks: wanted.some((m) => m.startsWith('disk.')),
+    traffic: wanted.some((m) => m.startsWith('traffic.')),
   }
 
   // 只读覆盖该时间范围的文件

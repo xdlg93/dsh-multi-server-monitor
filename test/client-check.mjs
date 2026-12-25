@@ -55,6 +55,22 @@ const checks = [
   ['内存卡不再标 RSS 口径', !/\+ ` · \$\{memSource\}`/.test(src)],
   ['逐卡 GPU 用中文 util', /t\('util'\)/.test(src)],
   ['总览表有 GPU 列', /t\('mem'\)\),\n/.test(src) && /h\('th', \{ style: \{ \.\.\.S\.th, textAlign: 'right' \} \}, 'GPU'\)/.test(src)],
+  ['概览有流量卡片', /h\(TrafficCard, \{/.test(src)],
+  ['流量明细面板存在', /h\(TrafficPanel, \{/.test(src)],
+  ['流量三视图页签', /trafficTabMonth/.test(src) && /trafficTabDay/.test(src) && /trafficTabFive/.test(src)],
+  ['流量只看方向开关', /trafficOnlyDir/.test(src)],
+  ['编辑主机有流量配额字段', /hostTrafficQuota/.test(src)],
+  ['只有一块盘时不渲染盘卡', /if \(rows\.length <= 1\) return \[\]/.test(src)],
+  ['单盘磁盘卡不显示重复的最满与低 inode', /diskDetailSingle/.test(src)],
+  ['磁盘卡不再显示最满单盘行', !/diskWorst/.test(src)],
+  ['进度条极值可见', /minWidth: \(Number\(pct\) \|\| 0\) > 0 \? '2px'/.test(src)],
+  ['流量百分比两位小数', /value: fmt\(pct, 2\)/.test(src)],
+  ['按月最多12条', /source\.slice\(-12\)/.test(src)],
+  ['按天最多100条', /source\.slice\(-100\)\.reverse\(\)/.test(src)],
+  ['5分钟最多100条', /all\.slice\(0, 100\)/.test(src)],
+  ['流量明细默认10条可展开', /all\.slice\(-10\)/.test(src) && /capped\.slice\(0, 10\)/.test(src) && /trafficShowAll/.test(src)],
+  ['流量重置日范围 1-30', /hostTrafficResetDay: '流量重置日（1-30）'/.test(src)],
+  ['流量明细含 vnstat -l 与总数提示', /trafficSshLive/.test(src) && /vnstat \$\{ifaceArgs\}-l/.test(src) && /trafficTotalMonth/.test(src)],
 ]
 let bad = 0
 for (const [name, ok] of checks) { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`); if (!ok) bad += 1 }

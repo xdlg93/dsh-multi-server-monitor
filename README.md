@@ -62,6 +62,7 @@ Without a destination the plugin still collects and records incidents; it just d
 | Disk IO | per-device IOPS, throughput, await, util | `/proc/diskstats` diff |
 | Network | per-NIC rate, errors, drops, TCP retransmits | `/proc/net/dev`, `/proc/net/snmp` |
 | GPU | per-card util, VRAM, temp, power | `nvidia-smi` |
+| Traffic | monthly / daily / 5-minute bytes, quota % | `vnstat` (optional) |
 
 Each group is optional. No `nvidia-smi` means no GPU rows. No Docker means container
 attribution is skipped. No PSI (kernel < 4.20) means those metrics are absent.
@@ -96,9 +97,9 @@ Deduplication matters here: `/`, `/tmp`, `/var/tmp` and similar paths are freque
 partition, so summing every mount counts one disk several times — on the machine this was
 written on, that inflated 46.7 TiB of real capacity into 51.9 TiB.
 
-A healthy aggregate can still hide a full disk, so the card always names the fullest mount, and
-turns the line amber once that mount crosses 70%. Each mount also gets its own card showing used
-against total, because a percentage hides the absolute figure: 1.58% of 29 TiB is 445 GiB.
+A healthy aggregate can still hide a full disk, so each mount also gets its own card showing used
+against total, because a percentage hides the absolute figure: 1.58% of 29 TiB is 445 GiB. A
+host with a single disk shows only the aggregate card; the per-mount cards would repeat it.
 
 Mounts below 0.1% of total capacity (EFI partitions) and bind mounts of an already-counted
 device are left out of the per-mount cards, but still count toward the aggregate.
@@ -283,6 +284,53 @@ machine being off overnight does not make them wrong. The card then shows:
 
 Pressing Re-collect clears the mark. An applied or dismissed baseline is never touched.
 
+## Traffic (vnstat)
+
+If a host has `vnstat` installed, the plugin reads its database and shows outbound traffic for
+any direction you configure (`tx` by default). Quota accounting is per host: a 2 TB monthly
+outbound allowance is just `quota: "2TB", direction: "tx"`. When a provider meters outbound
+traffic only, checking the `tx` column is what matters.
+
+The overview card shows month-to-date usage against the quota, plus vnstat's own month-end
+estimate. The detail panel has three views matching the CLI:
+
+| View | Underlying data | What it answers |
+|---|---|---|
+| Monthly | `vnstat -m` / `vnstat --json m` | Where is this month going? Last row is vnstat's estimate |
+| Daily | `vnstat -d` / `vnstat --json d` | Which day spiked? Peak day is marked |
+| 5-minute | `vnstat -5` / `vnstat --json f` | What happened at a specific moment? Top 3 peaks are marked |
+
+Each view shows the latest 10 rows by default and has a Show all button that expands the rest
+(up to 12 months, 100 days or 100 five-minute rows). Below every table the panel shows the real
+row count plus two copyable commands for an SSH terminal: the matching
+`vnstat -i <iface> -m/-d/-5 <count>` for the full history and `vnstat -i <iface> -l` for live rates.
+
+The card and quota use decimal units (GB/TB), matching provider billing; the detail tables keep
+vnstat's binary units (MiB/GiB). Quota parsing accepts `2TB`, `500GB`, `2TiB` and raw byte counts.
+The reset day accepts 1-30; when a month has fewer days than configured (for example 30 in
+February), the boundary falls on that month's last day.
+
+### Time basis
+
+`vnstat` decides month and day boundaries from its own configuration in `/etc/vnstat.conf`:
+`UseUTC` (0 = the host's system timezone, 1 = UTC), `MonthRotate` (day of month, default 1) and
+`MonthRotateAffectsYears` (yearly roll-over only). The plugin displays vnstat's timestamps as
+given and treats the vnstat month entry as the billing month, so the vnstat timezone must match
+the provider's billing timezone.
+
+If a provider's billing month starts at 00:00 UTC (UTC invoice timestamps), set `UseUTC 1` in
+`/etc/vnstat.conf` and restart vnstat; the month boundary then starts at 00:00 UTC on the 1st.
+Changing `UseUTC` or `MonthRotate` does not rewrite entries already in the vnstat database.
+
+Collection is throttled to once every 5 minutes per host, matching vnstat's own database update
+interval, and the last full snapshot is cached in `hosts/<name>/vnstat.json` so opening the
+panel does not open an SSH connection. Hosts without vnstat are skipped silently; a host with a
+quota configured but no vnstat shows an install hint instead.
+
+Alerts use `traffic.quota_pct` (defaults: warn 80, crit 95). The metric only exists when a quota
+is configured and data is available. The alert names the interface and the used/quota/estimate
+figures rather than a process.
+
 ## History
 
 The panel keeps a trend chart above the incidents list. Pick a window — 1 hour, 6 hours,
@@ -366,6 +414,7 @@ $DSH_HOME/dsh-multi-server-monitor/
 └── hosts/<name>/
     ├── metrics/metrics-YYYY-MM-DD.jsonl   # one line per sample
     ├── incidents/YYYY/MM/DD/INC-*.json    # full snapshot per breach
+    ├── vnstat.json                        # cached vnstat detail (5 min TTL)
     ├── events.log
     └── state.json                         # alert state machine
 ```

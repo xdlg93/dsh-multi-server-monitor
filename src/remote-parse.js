@@ -34,10 +34,18 @@ const num = (x) => {
 /** META：时间戳（毫秒）、核数、内存总量、能力开关。 */
 export function parseMeta(section) {
   const lines = (section || '').split('\n').map((l) => l.trim())
-  const [tsRaw, ncpuRaw, memKbRaw, cgRaw, psiRaw, nvidiaRaw, dockerRaw] = lines
+  const [
+    tsRaw, ncpuRaw, memKbRaw, cgRaw, psiRaw, nvidiaRaw, dockerRaw,
+    vnFlag, vnVersionLine, vnIfLine, vnDefIface,
+  ] = lines
   let ts = num(tsRaw)
   // 老版本 date 不支持 %3N 时只给秒，换算成毫秒
   if (ts !== null && ts < 1e11) ts *= 1000
+  const vnstatAvailable = vnFlag === '1'
+  const vm = /vnstat\s+([0-9][0-9A-Za-z.\-]*)/i.exec(vnVersionLine || '')
+  const ifLine = (vnIfLine || '').replace(/^Available interfaces:\s*/i, '')
+  const interfaces = ifLine ? ifLine.split(/\s+/).filter(Boolean) : []
+  const defIface = String(vnDefIface || '').trim()
   return {
     ts_ms: ts,
     ncpu: num(ncpuRaw) || 0,
@@ -46,6 +54,12 @@ export function parseMeta(section) {
     psi: psiRaw === '1',
     nvidia: nvidiaRaw === '1',
     docker: dockerRaw === '1',
+    vnstat: {
+      available: vnstatAvailable,
+      version: vm ? vm[1] : null,
+      interfaces,
+      default_interface: /^[A-Za-z0-9_.:-]{1,32}$/.test(defIface) ? defIface : '',
+    },
   }
 }
 

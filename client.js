@@ -109,7 +109,7 @@ window.__ModuleLoader__.load({
       incidentsMore: '仅显示最近 10 条，另有 {n} 条更早记录见 events.log',
       diskNone: '没有可用的挂载点',
       diskDetail: '{n} 块盘 · {used} / {total} · 余 {free} · inode {inode}%',
-      diskWorst: '最满 {mount} {pct}%',
+      diskDetailSingle: '{used} / {total} · 余 {free}',
       raidTitle: 'RAID 健康',
       raidHealthy: '正常',
       raidDegraded: '异常',
@@ -172,6 +172,56 @@ window.__ModuleLoader__.load({
       expand: '展开',
       trendError: '趋势数据读取失败：{msg}',
       trendMeta: '{n} 个采样点，聚合为 {buckets} 个点（每点 {bucket} 分钟）',
+      trafficCard: '流量（{dir}）',
+      trafficDirTx: '出站 (tx)',
+      trafficDirRx: '入站 (rx)',
+      trafficDirTotal: '合计 (tx+rx)',
+      trafficDirShortTx: '出站',
+      trafficDirShortRx: '入站',
+      trafficDirShortTotal: '合计',
+      trafficMonth: '本月 {used} / {quota}',
+      trafficEstimate: '预估月底 {est}（{pct}%）',
+      trafficEstimateNoPct: '预估月底 {est}',
+      trafficNoQuota: '本月 {used}',
+      trafficDataStart: '数据起始 {date}',
+      trafficNoVnstat: '未检测到 vnstat',
+      trafficInstallHint: '在主机上安装 vnstat 后可查看流量（如 apt install vnstat / yum install vnstat）。插件不会自动安装。',
+      trafficWaiting: '等待首次采集…',
+      trafficNoData: '还没有 vnstat 数据',
+      trafficDetail: '流量明细（vnstat）',
+      trafficDetailHint: 'vnstat 的按月 / 按天 / 5 分钟三档；配额只统计 {dir} 方向。',
+      trafficTabMonth: '按月',
+      trafficTabDay: '按天',
+      trafficTabFive: '5 分钟',
+      trafficColPeriod: '周期',
+      trafficColTx: '出站 tx',
+      trafficColRx: '入站 rx',
+      trafficColTotal: '合计',
+      trafficColAvg: '平均速率',
+      trafficColTime: '时间',
+      trafficColInstant: '瞬时速率',
+      trafficEstimateRow: '当月估算',
+      trafficDayEstimate: '今日估算',
+      trafficPeakDay: '峰值日：{date} · {value}',
+      trafficPeakFive: 'Top 3 峰值：{items}',
+      trafficPeakBadge: '峰值',
+      trafficOnlyDir: '只看{direction}列',
+      trafficCycle: '配额周期自 {from} 起',
+      trafficError: '流量明细读取失败：{msg}',
+      trafficUpdated: 'vnstat 更新于 {time}',
+      trafficShowAll: '显示全部 {n} 条',
+      trafficShowLess: '收起',
+      trafficTotalMonth: '共 {total} 个月（表格最多显示 {cap} 个月）',
+      trafficTotalDay: '共 {total} 天（表格最多显示 {cap} 天）',
+      trafficTotalFive: '共 {total} 条（表格最多显示 {cap} 条）',
+      trafficSshHistory: 'SSH 查看全部：',
+      trafficSshLive: '实时速率（vnstat -l）：',
+      trafficNoQuotaShort: '未配置配额',
+      hostTrafficQuota: '流量配额',
+      hostTrafficDirection: '流量方向',
+      hostTrafficResetDay: '流量重置日（1-30）',
+      hostTrafficInterface: '流量网卡（留空自动）',
+      hostTrafficHint: '配额用于本月{direction}百分比与告警；留空只看流量。支持 2TB / 500GB / 2TiB。',
     }
     const en = {
       nav: 'Server',
@@ -269,7 +319,7 @@ window.__ModuleLoader__.load({
       incidentsMore: 'Showing the latest 10; {n} earlier records are in events.log',
       diskNone: 'No mounted filesystem',
       diskDetail: '{n} disks · {used} / {total} · {free} free · inode {inode}%',
-      diskWorst: 'fullest {mount} {pct}%',
+      diskDetailSingle: '{used} / {total} · {free} free',
       raidTitle: 'RAID health',
       raidHealthy: 'Healthy',
       raidDegraded: 'Degraded',
@@ -332,6 +382,56 @@ window.__ModuleLoader__.load({
       expand: 'Expand',
       trendError: 'Could not load history: {msg}',
       trendMeta: '{n} samples aggregated into {buckets} points ({bucket} min each)',
+      trafficCard: 'Traffic ({dir})',
+      trafficDirTx: 'outbound (tx)',
+      trafficDirRx: 'inbound (rx)',
+      trafficDirTotal: 'total (tx+rx)',
+      trafficDirShortTx: 'outbound',
+      trafficDirShortRx: 'inbound',
+      trafficDirShortTotal: 'total',
+      trafficMonth: 'This month {used} / {quota}',
+      trafficEstimate: 'Est. month end {est} ({pct}%)',
+      trafficEstimateNoPct: 'Est. month end {est}',
+      trafficNoQuota: 'This month {used}',
+      trafficDataStart: 'data since {date}',
+      trafficNoVnstat: 'vnstat not detected',
+      trafficInstallHint: 'Install vnstat on the host to see traffic (e.g. apt install vnstat or yum install vnstat). The plugin never installs it.',
+      trafficWaiting: 'Waiting for the first sample…',
+      trafficNoData: 'No vnstat data yet',
+      trafficDetail: 'Traffic detail (vnstat)',
+      trafficDetailHint: 'vnstat monthly, daily and 5-minute views; quota counts {dir} only.',
+      trafficTabMonth: 'Monthly',
+      trafficTabDay: 'Daily',
+      trafficTabFive: '5 min',
+      trafficColPeriod: 'Period',
+      trafficColTx: 'Outbound tx',
+      trafficColRx: 'Inbound rx',
+      trafficColTotal: 'Total',
+      trafficColAvg: 'Avg rate',
+      trafficColTime: 'Time',
+      trafficColInstant: 'Rate',
+      trafficEstimateRow: 'Est. month',
+      trafficDayEstimate: 'Est. today',
+      trafficPeakDay: 'Peak day: {date} · {value}',
+      trafficPeakFive: 'Top 3 peaks: {items}',
+      trafficPeakBadge: 'peak',
+      trafficOnlyDir: 'Only {direction} column',
+      trafficCycle: 'Quota cycle starts {from}',
+      trafficError: 'Could not load traffic: {msg}',
+      trafficUpdated: 'vnstat updated {time}',
+      trafficShowAll: 'Show all {n}',
+      trafficShowLess: 'Show less',
+      trafficTotalMonth: '{total} months in total (table shows at most {cap})',
+      trafficTotalDay: '{total} days in total (table shows at most {cap})',
+      trafficTotalFive: '{total} entries in total (table shows at most {cap})',
+      trafficSshHistory: 'Full history via SSH:',
+      trafficSshLive: 'Live rate (vnstat -l):',
+      trafficNoQuotaShort: 'No quota',
+      hostTrafficQuota: 'Traffic quota',
+      hostTrafficDirection: 'Traffic direction',
+      hostTrafficResetDay: 'Traffic reset day (1-30)',
+      hostTrafficInterface: 'Traffic interface (auto if blank)',
+      hostTrafficHint: 'Quota drives this month’s {direction} percentage and alerts; leave blank for statistics only. Accepts 2TB / 500GB / 2TiB.',
     }
 
     const METRIC_LABELS = {
@@ -343,6 +443,7 @@ window.__ModuleLoader__.load({
       'disk.io_util': '磁盘繁忙度', 'disk.io_await': '磁盘等待',
       'raid.vd_degraded': 'RAID 虚拟盘降级', 'raid.pd_failed': 'RAID 坏盘',
       'raid.rebuild_active': 'RAID 重建中', 'raid.temp': 'RAID 控制器温度',
+      'traffic.quota_pct': '流量配额',
     }
 
     /**
@@ -357,7 +458,7 @@ window.__ModuleLoader__.load({
       'gpu.util', 'gpu.mem_pct', 'gpu.temp', 'gpu.power_pct',
       'disk.used_pct', 'disk.inode_pct', 'disk.io_util', 'disk.io_await',
       'load.per_core', 'cpu.iowait', 'cpu.steal', 'mem.psi_some', 'io.psi_some',
-      'net.retrans_pct',
+      'net.retrans_pct', 'traffic.quota_pct',
     ]
 
     /** 按 METRIC_ORDER 排序，未列出的按字母序接在最后。 */
@@ -460,6 +561,9 @@ window.__ModuleLoader__.load({
       bar: { height: '4px', borderRadius: '2px', background: 'rgba(128,128,128,.2)', marginTop: '6px', overflow: 'hidden' },
       barFill: (pct, tone) => ({
         height: '100%', width: `${Math.min(100, Math.max(0, pct || 0))}%`,
+        // 0.13% 的流量配额进度条在 4px 高、几百像素宽的条里不足 1 像素，
+        // 看起来像没有进度条。非零时给 2px 最小宽度，仍按真实比例填充。
+        minWidth: (Number(pct) || 0) > 0 ? '2px' : '0',
         background: tone || 'var(--dsw-alias-accent, #4a7dff)',
       }),
       mono: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '11px' },
@@ -482,6 +586,35 @@ window.__ModuleLoader__.load({
       const p = (n) => String(n).padStart(2, '0')
       return `${p(d.getMonth() + 1)}-${p(d.getDate())} `
         + `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+    }
+
+    /** 字节格式化：base=1024 与 vnstat 输出一致；base=1000 用于配额（云厂商计费口径）。 */
+    function fmtBytes(n, base = 1024, digits = 2) {
+      if (n === null || n === undefined || !Number.isFinite(Number(n))) return '—'
+      const units = base === 1000
+        ? ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+        : ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB']
+      let v = Number(n)
+      let i = 0
+      while (v >= base && i < units.length - 1) { v /= base; i += 1 }
+      if (i === 0) return `${Math.round(v)} B`
+      const fixed = v.toFixed(digits).replace(/\.?0+$/, '')
+      return `${fixed} ${units[i]}`
+    }
+
+    function fmtRate(bps) {
+      if (bps === null || bps === undefined || !Number.isFinite(Number(bps))) return '—'
+      const b = Number(bps)
+      if (b >= 1e6) return `${(b / 1e6).toFixed(2)} Mbit/s`
+      if (b >= 1e3) return `${(b / 1e3).toFixed(2)} kbit/s`
+      return `${Math.round(b)} bit/s`
+    }
+
+    /** 流量方向 → 文案键。 */
+    function trafficDirKey(dir, short) {
+      if (dir === 'rx') return short ? 'trafficDirShortRx' : 'trafficDirRx'
+      if (dir === 'total') return short ? 'trafficDirShortTotal' : 'trafficDirTotal'
+      return short ? 'trafficDirShortTx' : 'trafficDirTx'
     }
 
     function Card({ label, value, unit, detail, pct, tone, sub, subTone, title }) {
@@ -520,7 +653,8 @@ window.__ModuleLoader__.load({
       const rows = [...byDev.values()]
         .filter((d) => !d.minor)
         .sort((a, b) => (b.used_pct ?? 0) - (a.used_pct ?? 0))
-      if (rows.length === 0) return []
+      // 只有一块磁盘时，总量卡已经说明问题；再列一张同样的盘卡是重复信息
+      if (rows.length <= 1) return []
 
       const human = (bytes) => {
         const n = Number(bytes) || 0
@@ -541,6 +675,336 @@ window.__ModuleLoader__.load({
         // 28 TiB 的盘 1.58% 其实是 445 GiB
         detail: `${human(d.used_bytes)} / ${human(d.total_bytes)}`,
       }))
+    }
+
+    /**
+     * 流量卡片（实时概览）。
+     * 只统计 direction 指定的方向；Vultr 只计出站（tx）。
+     */
+    function TrafficCard({ traffic, caps, config, t }) {
+      const cfg = config || {}
+      const dir = (traffic && traffic.direction) || cfg.direction || 'tx'
+      const label = t('trafficCard', { dir: t(trafficDirKey(dir, true)) })
+      const hasVnstat = Boolean(caps?.available)
+      if (!hasVnstat) {
+        if (!cfg.quota) return null
+        return h(Card, {
+          label,
+          value: '—',
+          detail: t('trafficNoVnstat'),
+          sub: t('trafficInstallHint'),
+        })
+      }
+      if (!traffic || traffic.used_bytes === null || traffic.used_bytes === undefined) {
+        return h(Card, { label, value: '—', detail: t('trafficWaiting') })
+      }
+      const quota = traffic.quota_bytes
+      const used = traffic.used_bytes
+      const est = traffic.estimate_bytes
+      const dataStart = traffic.created_local
+        ? ` · ${t('trafficDataStart', { date: traffic.created_local })}`
+        : ''
+      if (quota) {
+        const pct = Number(traffic.quota_pct) || 0
+        const estText = est !== null && est !== undefined
+          ? (traffic.estimate_pct !== null && traffic.estimate_pct !== undefined
+            ? t('trafficEstimate', { est: fmtBytes(est, 1000), pct: fmt(traffic.estimate_pct, 2) })
+            : t('trafficEstimateNoPct', { est: fmtBytes(est, 1000) }))
+          : null
+        return h(Card, {
+          label,
+          value: fmt(pct, 2),
+          unit: '%',
+          pct,
+          tone: pct >= 95 ? '#d64545' : pct >= 80 ? '#c07f18' : undefined,
+          detail: t('trafficMonth', { used: fmtBytes(used, 1000), quota: fmtBytes(quota, 1000) }),
+          sub: estText ? `${estText}${dataStart}` : (dataStart ? dataStart.slice(3) : null),
+        })
+      }
+      return h(Card, {
+        label,
+        value: fmtBytes(used, 1000),
+        detail: est !== null && est !== undefined
+          ? t('trafficEstimateNoPct', { est: fmtBytes(est, 1000) })
+          : t('trafficNoQuotaShort'),
+        sub: dataStart ? dataStart.slice(3) : null,
+      })
+    }
+
+    /**
+     * 流量明细面板：按月 / 按天 / 5 分钟三个视图，对应 vnstat -m / -d / -5。
+     *
+     * 数据来自 /traffic（读主机的 vnstat 缓存，面板不直接跑 SSH）。
+     * 配额只看配置的方向（默认 tx）。需要时数据还没采集到就先显示等待。
+     */
+    function TrafficPanel({ host, caps, config, t }) {
+      const cfg = config || {}
+      const hasVnstat = Boolean(caps?.available)
+      const hasQuota = Boolean(cfg.quota)
+      const [data, setData] = React.useState(null)
+      const [error, setError] = React.useState('')
+      const [tab, setTab] = React.useState('month')
+      const [expanded, setExpanded] = React.useState(false)
+      const [onlyDir, setOnlyDir] = React.useState(false)
+      const load = React.useCallback(async () => {
+        try {
+          const q = host ? `?host=${encodeURIComponent(host)}` : ''
+          const r = await fetch(API + '/traffic' + q, { credentials: 'same-origin' })
+          if (!r.ok) throw new Error('HTTP ' + r.status)
+          setData(await r.json())
+          setError('')
+        } catch (e) {
+          setError(String(e?.message ?? e))
+        }
+      }, [host])
+      React.useEffect(() => { load() }, [load])
+      React.useEffect(() => {
+        const id = setInterval(load, REFRESH_MS * 2)
+        return () => clearInterval(id)
+      }, [load])
+
+      if (!hasVnstat && !hasQuota) return null
+
+      const detail = data?.detail || null
+      const summary = data?.summary || null
+      const dir = summary?.direction || cfg.direction || 'tx'
+      const dirLabel = t(trafficDirKey(dir, true))
+      const ifaceArgs = detail?.interface ? `-i ${detail.interface} ` : ''
+      const codeStyle = {
+        ...S.mono, display: 'inline-block', padding: '1px 6px', borderRadius: '4px',
+        background: 'rgba(128,128,128,.12)', whiteSpace: 'nowrap',
+      }
+      /** 表格下方：实际总数 + SSH 查询命令 + vnstat -l 实时速率命令。 */
+      const footer = (totalKey, total, cap, flag) => h('div', {
+        style: { ...S.small, display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '6px' },
+      },
+        h('div', null, t(totalKey, { total, cap })),
+        h('div', null,
+          t('trafficSshHistory'), ' ',
+          h('code', { style: codeStyle }, `vnstat ${ifaceArgs}${flag} ${total}`)),
+        h('div', null,
+          t('trafficSshLive'), ' ',
+          h('code', { style: codeStyle }, `vnstat ${ifaceArgs}-l`)))
+
+      if (!hasVnstat && hasQuota) {
+        return h(CollapsiblePanel, { id: 'traffic', title: t('trafficDetail'), t },
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+            h('div', { style: S.small }, t('trafficNoVnstat')),
+            h('div', { style: S.small }, t('trafficInstallHint'))))
+      }
+      if (!detail) {
+        return h(CollapsiblePanel, { id: 'traffic', title: t('trafficDetail'), t },
+          error ? h('div', { style: S.notice }, t('trafficError', { msg: error }))
+            : h('div', { style: S.small }, t('trafficWaiting')))
+      }
+
+      const dirValue = (r) => {
+        const rx = Number(r.rx) || 0
+        const tx = Number(r.tx) || 0
+        if (dir === 'rx') return rx
+        if (dir === 'total') return rx + tx
+        return tx
+      }
+
+      const colsFor = (isFive) => {
+        const cols = [{
+          key: 'period',
+          label: isFive ? t('trafficColTime') : t('trafficColPeriod'),
+          get: (r) => (isFive
+            ? `${r.date ? String(r.date).slice(5) : ''} ${r.time || ''}`.trim()
+            : (tab === 'month' ? r.month : r.date)),
+        }]
+        const txCol = { key: 'tx', label: t('trafficColTx'), get: (r) => r.tx, bold: dir === 'tx' }
+        const rxCol = { key: 'rx', label: t('trafficColRx'), get: (r) => r.rx, bold: dir === 'rx' }
+        const totalCol = {
+          key: 'total',
+          label: t('trafficColTotal'),
+          get: (r) => (Number(r.rx) || 0) + (Number(r.tx) || 0),
+          bold: dir === 'total',
+        }
+        if (onlyDir) {
+          cols.push(dir === 'rx' ? rxCol : dir === 'total' ? totalCol : txCol)
+        } else {
+          cols.push(txCol, rxCol, totalCol)
+        }
+        cols.push({
+          key: 'rate',
+          label: isFive ? t('trafficColInstant') : t('trafficColAvg'),
+          get: (r) => fmtRate(r.avg_bps),
+        })
+        return cols
+      }
+
+      const renderTable = (rows, isFive) => {
+        const cols = colsFor(isFive)
+        return h('div', { style: S.tableWrap }, h('table', { style: S.table },
+          h('thead', null, h('tr', null, cols.map((c) => h('th', {
+            key: c.key,
+            style: {
+              ...S.th, whiteSpace: 'nowrap',
+              textAlign: c.key === 'period' ? 'left' : 'right',
+            },
+          }, c.label)))),
+          h('tbody', null, rows.map((r, i) => h('tr', {
+            key: r._key ?? i,
+            style: (r._highlight || r._peak) ? { background: 'rgba(192,127,24,.12)' } : undefined,
+          }, cols.map((c) => {
+            const v = c.get(r)
+            const text = c.key === 'rate' || c.key === 'period' ? v : fmtBytes(v, 1024)
+            return h('td', {
+              key: c.key,
+              style: {
+                ...S.td, whiteSpace: 'nowrap',
+                textAlign: c.key === 'period' ? 'left' : 'right',
+                fontWeight: c.bold ? 600 : undefined,
+                opacity: r._estimate ? 0.75 : undefined,
+                fontStyle: r._estimate ? 'italic' : undefined,
+              },
+            }, r._peak && c.key === 'period' ? `${text} ${t('trafficPeakBadge')}` : text)
+          }))))
+        ))
+      }
+
+      const body = []
+      const headParts = []
+      if (detail.interface) headParts.push(detail.interface)
+      if (detail.updated_local) headParts.push(t('trafficUpdated', { time: detail.updated_local }))
+      if (summary?.cycle_start && summary.reset_day !== 1) {
+        headParts.push(t('trafficCycle', { from: summary.cycle_start }))
+      }
+      if (headParts.length) body.push(h('div', { key: 'head', style: S.small }, headParts.join(' · ')))
+      if (summary && summary.quota_bytes) {
+        body.push(h('div', { key: 'quota', style: S.small },
+          t('trafficMonth', {
+            used: fmtBytes(summary.used_bytes, 1000),
+            quota: fmtBytes(summary.quota_bytes, 1000),
+          })
+          + (summary.quota_pct !== null && summary.quota_pct !== undefined
+            ? `（${fmt(summary.quota_pct, 2)}%）` : '')))
+      }
+      body.push(h('div', { key: 'hint', style: S.small },
+        t('trafficDetailHint', { dir: t(trafficDirKey(dir, false)) })))
+
+      const tabBtn = (id, label) => h('button', {
+        key: id,
+        onClick: () => { setTab(id); setExpanded(false) },
+        style: {
+          ...S.btn, padding: '3px 9px',
+          background: tab === id ? 'var(--dsw-alias-bg-selected, rgba(128,128,128,.16))' : 'transparent',
+          opacity: tab === id ? 1 : 0.6,
+        },
+      }, label)
+      body.push(h('div', { key: 'tabs', style: { display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' } },
+        tabBtn('month', t('trafficTabMonth')),
+        tabBtn('day', t('trafficTabDay')),
+        tabBtn('five', t('trafficTabFive')),
+        h('label', {
+          style: {
+            ...S.small, display: 'inline-flex', alignItems: 'center', gap: '4px',
+            marginLeft: 'auto', marginTop: 0, whiteSpace: 'nowrap',
+          },
+        },
+          h('input', {
+            type: 'checkbox',
+            checked: onlyDir,
+            onChange: (e) => setOnlyDir(e.target.checked),
+          }),
+          t('trafficOnlyDir', { direction: dirLabel })),
+      ))
+
+      if (tab === 'month') {
+        const source = detail.months || []
+        const all = source.slice(-12)
+        // 默认显示最近 10 个月，点「显示全部」展开到最多 12 个月
+        const visible = expanded ? all : all.slice(-10)
+        const rows = visible.map((m) => ({ ...m, _key: m.month }))
+        if (detail.estimate?.month) {
+          rows.push({
+            _key: 'estimate',
+            _estimate: true,
+            month: t('trafficEstimateRow'),
+            rx: detail.estimate.month.rx,
+            tx: detail.estimate.month.tx,
+          })
+        }
+        body.push(h('div', { key: 'table' }, rows.length ? renderTable(rows, false)
+          : h('div', { style: S.small }, t('trafficNoData'))))
+        if (all.length > 10) {
+          body.push(h('div', { key: 'expand' }, h('button', {
+            style: S.btn,
+            onClick: () => setExpanded((v) => !v),
+          }, expanded ? t('trafficShowLess') : t('trafficShowAll', { n: all.length }))))
+        }
+        body.push(h('div', { key: 'footer' },
+          footer('trafficTotalMonth', source.length, 12, '-m')))
+      } else if (tab === 'day') {
+        const source = detail.days || []
+        const all = source.slice(-100).reverse()
+        const visible = expanded ? all : all.slice(0, 10)
+        const peak = all.reduce((best, r) => {
+          if (!best) return r
+          return dirValue(r) > dirValue(best) ? r : best
+        }, null)
+        if (peak && dirValue(peak) > 0) {
+          body.push(h('div', { key: 'peak', style: S.small },
+            t('trafficPeakDay', { date: peak.date, value: fmtBytes(dirValue(peak), 1024) })))
+        }
+        const rows = visible.map((r) => ({
+          ...r,
+          _key: r.date,
+          _peak: Boolean(peak && peak.date === r.date && dirValue(r) > 0),
+        }))
+        if (detail.estimate?.day) {
+          rows.push({
+            _key: 'estimate-day',
+            _estimate: true,
+            date: t('trafficDayEstimate'),
+            rx: detail.estimate.day.rx,
+            tx: detail.estimate.day.tx,
+          })
+        }
+        body.push(h('div', { key: 'table' }, rows.length ? renderTable(rows, false)
+          : h('div', { style: S.small }, t('trafficNoData'))))
+        if (all.length > 10) {
+          body.push(h('div', { key: 'expand' }, h('button', {
+            style: S.btn,
+            onClick: () => setExpanded((v) => !v),
+          }, expanded ? t('trafficShowLess') : t('trafficShowAll', { n: all.length }))))
+        }
+        body.push(h('div', { key: 'footer' },
+          footer('trafficTotalDay', source.length, 100, '-d')))
+      } else {
+        const all = [...(detail.five || [])].reverse()
+        const top = [...all].sort((a, b) => dirValue(b) - dirValue(a))
+          .slice(0, 3).filter((r) => dirValue(r) > 0)
+        if (top.length) {
+          const items = top.map((r) => `${r.date ? String(r.date).slice(5) : ''} ${r.time || ''} ${fmtBytes(dirValue(r), 1024)}`.trim())
+          body.push(h('div', { key: 'peak', style: S.small }, t('trafficPeakFive', { items: items.join(' · ') })))
+        }
+        const peakSet = new Set(top.map((r) => r.ts_ms))
+        const capped = all.slice(0, 100)
+        const shown = expanded ? capped : capped.slice(0, 10)
+        const rows = shown.map((r) => ({
+          ...r,
+          _key: String(r.ts_ms),
+          _peak: peakSet.has(r.ts_ms),
+          _highlight: peakSet.has(r.ts_ms),
+        }))
+        body.push(h('div', { key: 'table' }, rows.length ? renderTable(rows, true)
+          : h('div', { style: S.small }, t('trafficNoData'))))
+        if (capped.length > 10) {
+          body.push(h('div', { key: 'expand' }, h('button', {
+            style: S.btn,
+            onClick: () => setExpanded((v) => !v),
+          }, expanded ? t('trafficShowLess') : t('trafficShowAll', { n: capped.length }))))
+        }
+        body.push(h('div', { key: 'footer' },
+          footer('trafficTotalFive', all.length, 100, '-5')))
+      }
+
+      return h(CollapsiblePanel, { id: 'traffic', title: t('trafficDetail'), t },
+        error ? h('div', { style: S.notice }, t('trafficError', { msg: error })) : null,
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } }, ...body))
     }
 
     /** 虚拟盘状态 → 文案键。固定表，不做字符串拼接，便于静态检查。 */
@@ -702,14 +1166,30 @@ window.__ModuleLoader__.load({
         .filter((d) => d.inode_pct !== null && d.inode_pct !== undefined)
         .reduce((a, d) => Math.max(a, d.inode_pct), 0)
 
-      // 同时提示「最满的那块盘」——合计 9% 很健康，但某块盘可能已经 60%，
-      // 只看合计会漏掉单盘写满的风险。
-      const worst = uniq.reduce((a, b) => (b.used_pct > a.used_pct ? b : a))
+      // 单盘时不需要再单列每块盘；多盘时每块盘各有自己的小卡片，
+      // 因此总量卡不再额外显示「最满单盘」一行。
+      const single = major.length <= 1
 
       const human = (bytes) => {
         const g = bytes / 2 ** 30
         return g >= 1024 ? `${(g / 1024).toFixed(1)} TiB` : `${g.toFixed(0)} GiB`
       }
+      const inodeText = inodeMax ? fmt(inodeMax, 1) : '—'
+      // 单盘：只显示总量与余量；inode 低值（如 1.4%）是噪音，
+      // 只有 inode 紧张（>=50%）才追加，避免卡片里出现重复信息。
+      const detailText = single
+        ? t('diskDetailSingle', {
+          used: human(usedBytes),
+          total: human(totalBytes),
+          free: human(availBytes),
+        }) + (inodeMax >= 50 ? ` · inode ${inodeText}%` : '')
+        : t('diskDetail', {
+          n: major.length,
+          used: human(usedBytes),
+          total: human(totalBytes),
+          free: human(availBytes),
+          inode: inodeText,
+        })
 
       return h(Card, {
         label: t('disk'),
@@ -717,17 +1197,7 @@ window.__ModuleLoader__.load({
         unit: '%',
         pct: usedPct,
         tone: usedPct > 85 ? '#d64545' : usedPct > 70 ? '#c07f18' : undefined,
-        detail: t('diskDetail', {
-          n: major.length,
-          used: human(usedBytes),
-          total: human(totalBytes),
-          free: human(availBytes),
-          inode: inodeMax ? fmt(inodeMax, 1) : '—',
-        }),
-        // 最满的单盘始终显示：合计 6% 很健康，但某块盘 60% 时
-        // 只看合计会漏掉单盘写满的风险。达到 70% 才用告警色。
-        sub: t('diskWorst', { mount: worst.mount, pct: fmt(worst.used_pct, 1) }),
-        subTone: worst.used_pct >= 70 ? 'warn' : 'muted',
+        detail: detailText,
       })
     }
 
@@ -1494,8 +1964,16 @@ window.__ModuleLoader__.load({
           user: editing.ssh?.user || '',
           keyPath: editing.ssh?.keyPath || '',
           intervalSeconds: editing.interval_seconds || '',
+          trafficQuota: editing.traffic?.quota || '',
+          trafficDirection: editing.traffic?.direction || 'tx',
+          trafficResetDay: editing.traffic?.resetDay || 1,
+          trafficInterface: editing.traffic?.interface || '',
         }
-        : { name: '', label: '', host: '', port: 22, user: '', keyPath: '~/.ssh/id_ed25519', intervalSeconds: '' }))
+        : {
+          name: '', label: '', host: '', port: 22, user: '', keyPath: '~/.ssh/id_ed25519',
+          intervalSeconds: '', trafficQuota: '', trafficDirection: 'tx',
+          trafficResetDay: 1, trafficInterface: '',
+        }))
       const [testing, setTesting] = React.useState(false)
       const [saving, setSaving] = React.useState(false)
       const [msg, setMsg] = React.useState(null)
@@ -1505,6 +1983,12 @@ window.__ModuleLoader__.load({
           name: editing.name,
           label: form.label.trim(),
           intervalSeconds: form.intervalSeconds === '' ? null : Number(form.intervalSeconds),
+          traffic: {
+            quota: form.trafficQuota.trim(),
+            direction: form.trafficDirection,
+            resetDay: Number(form.trafficResetDay) || 1,
+            interface: form.trafficInterface.trim(),
+          },
           ...(editing.kind === 'ssh'
             ? {
               ssh: {
@@ -1520,6 +2004,12 @@ window.__ModuleLoader__.load({
           name: form.name.trim(),
           label: form.label.trim() || form.name.trim(),
           intervalSeconds: form.intervalSeconds === '' ? null : Number(form.intervalSeconds),
+          traffic: {
+            quota: form.trafficQuota.trim(),
+            direction: form.trafficDirection,
+            resetDay: Number(form.trafficResetDay) || 1,
+            interface: form.trafficInterface.trim(),
+          },
           ssh: {
             host: form.host.trim(),
             port: Number(form.port) || 22,
@@ -1567,6 +2057,24 @@ window.__ModuleLoader__.load({
           isEdit && editing.kind === 'local' ? null : field(t('hostKeyPath'), 'keyPath'),
           field(t('hostInterval'), 'intervalSeconds', { type: 'number', placeholder: '60' }),
         ),
+        h('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '8px' } },
+          field(t('hostTrafficQuota'), 'trafficQuota', { placeholder: '2TB' }),
+          h('label', { style: { display: 'flex', flexDirection: 'column', gap: '4px', flex: '1 1 160px' } },
+            h('span', { style: S.small }, t('hostTrafficDirection')),
+            h('select', {
+              style: { ...S.select, maxWidth: 'none', width: '100%' },
+              value: form.trafficDirection,
+              onChange: (e) => setForm({ ...form, trafficDirection: e.target.value }),
+            },
+            h('option', { value: 'tx' }, t('trafficDirTx')),
+            h('option', { value: 'rx' }, t('trafficDirRx')),
+            h('option', { value: 'total' }, t('trafficDirTotal')),
+            )),
+          field(t('hostTrafficResetDay'), 'trafficResetDay', { type: 'number', min: 1, max: 30 }),
+          field(t('hostTrafficInterface'), 'trafficInterface', { placeholder: 'auto' }),
+        ),
+        h('div', { style: { ...S.small, marginTop: '4px' } },
+          t('hostTrafficHint', { direction: t(trafficDirKey(form.trafficDirection, true)) })),
         h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', marginTop: '10px' } },
           h('button', {
             style: S.btn,
@@ -1898,6 +2406,12 @@ window.__ModuleLoader__.load({
             // "Spread syntax requires ...iterable to be a function"，
             // 整个 Panel 渲染失败，表现为点插件后右侧空白。
             ...DiskMiniCards({ disks: rec.disks || [], t }),
+            h(TrafficCard, {
+              traffic: rec.traffic,
+              caps: data.capabilities?.vnstat,
+              config: data.traffic_config,
+              t,
+            }),
           ),
           gpus.length > 0 ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
             h('div', { style: S.subTitle }, t('gpu')),
@@ -1915,6 +2429,13 @@ window.__ModuleLoader__.load({
           raid: rec.raid,
           probe: data.capabilities?.raid,
           installer: data.capabilities?.raid_installer,
+          t,
+        }),
+
+        h(TrafficPanel, {
+          host,
+          caps: data.capabilities?.vnstat,
+          config: data.traffic_config,
           t,
         }),
 
@@ -2001,7 +2522,7 @@ window.__ModuleLoader__.load({
     const METRIC_PRIORITY = [
       'cpu.util', 'mem.used_pct', 'gpu.util', 'gpu.mem_pct', 'disk.used_pct',
       'cpu.iowait', 'load.per_core', 'swap.used_pct',
-      'net.retrans_pct', 'net.rx_mbps', 'net.tx_mbps',
+      'net.retrans_pct', 'net.rx_mbps', 'net.tx_mbps', 'traffic.quota_pct',
       'gpu.temp', 'gpu.power_pct',
     ]
     /** 按优先级排序：核心指标在前，未列出的按原顺序接在后面。 */

@@ -78,6 +78,7 @@ const cases = [
   ['GET', `${prefix}/incidents`, 200],
   ['GET', `${prefix}/trend`, 200],
   ['GET', `${prefix}/thresholds`, 200],
+  ['GET', `${prefix}/traffic`, 200],
   ['GET', `${prefix}/baseline`, 200],
   ['GET', `${prefix}/targets`, 200],
 ]

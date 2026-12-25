@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.1.12
+
+### Added
+
+- A vnstat-backed traffic module: monthly, daily and 5-minute views matching
+  `vnstat -m`, `-d` and `-5`, with the monthly estimate line parsed from the
+  text output. Per-host quota, direction (`tx` by default), reset day (1-30)
+  and interface are configurable from Edit host.
+- A traffic card with quota percentage, progress bar and month-end estimate.
+  The detail panel shows the latest 10 rows per view, a Show all button that
+  expands up to 12 months / 100 days / 100 five-minute rows, peak highlighting
+  for days and the top 3 five-minute peaks, plus a footer with the real total
+  and two SSH commands: the matching `vnstat -m/-d/-5 <count>` and
+  `vnstat -l` for live rates.
+- `traffic.quota_pct` alert (warn 80, crit 95) with interface/usage
+  attribution and a history trend series. Data is collected at most every
+  5 minutes per host, matching vnstat's own update interval.
+- `vnstat` capability probing for local and SSH hosts; `vnstat.json` cache per
+  host; `/traffic` route.
+
+### Fixed
+
+- The disk card no longer shows a "fullest mount" line: on a single-disk host
+  it repeated the main percentage and on a multi-disk host each disk already
+  has its own card. Single-disk cards also omit low inode percentages
+  (shown only at 50% or above).
+- Single-disk hosts no longer show a per-disk card alongside the aggregate
+  disk card.
+- Traffic percentages on the overview card use 2 decimals, and very small
+  quota percentages still show a visible progress bar.
+- `engines.dsh` documentation line matching package.json (`<0.5.0`).
+
+### Notes
+
+- If a provider's billing month starts at 00:00 UTC, align vnstat with
+  `/etc/vnstat.conf` `UseUTC 1`; the monthly boundary becomes 1st 00:00 UTC.
+  Changing `UseUTC` or `MonthRotate` does not rewrite existing database rows.
+
 ## 0.1.11
 
 ### Changed

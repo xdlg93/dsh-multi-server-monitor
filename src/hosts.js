@@ -8,6 +8,7 @@
 
 import { readFile, writeFile, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { normalizeTrafficConfig, validateTrafficConfig } from './vnstat.js'
 
 export const HOSTS_VERSION = 1
 
@@ -51,6 +52,7 @@ export async function loadHosts(dataDir, localName = 'local') {
       out.push({
         name: h.name, label, kind: 'local',
         enabled: h.enabled !== false, intervalSeconds: h.intervalSeconds ?? null,
+        traffic: normalizeTrafficConfig(h.traffic),
       })
       continue
     }
@@ -61,6 +63,7 @@ export async function loadHosts(dataDir, localName = 'local') {
       kind: 'ssh',
       enabled: h.enabled !== false,
       intervalSeconds: h.intervalSeconds ?? null,
+      traffic: normalizeTrafficConfig(h.traffic),
       ssh: {
         host: String(h.ssh.host),
         port: Number(h.ssh.port) || 22,
@@ -70,7 +73,7 @@ export async function loadHosts(dataDir, localName = 'local') {
     })
   }
   if (!out.some((h) => h.kind === 'local')) {
-    out.unshift({ name: localName, label: localName, kind: 'local', enabled: true, intervalSeconds: null })
+    out.unshift({ name: localName, label: localName, kind: 'local', enabled: true, intervalSeconds: null, traffic: normalizeTrafficConfig(null) })
   }
   return { version: HOSTS_VERSION, hosts: out }
 }
@@ -125,6 +128,8 @@ export function validateHost(input, existingNames) {
   if (!HOST_LABEL_RE.test(label)) {
     return { ok: false, error: '显示名不能含斜杠或换行，长度 1-32' }
   }
+  const trafficCheck = validateTrafficConfig(input?.traffic)
+  if (!trafficCheck.ok) return { ok: false, error: trafficCheck.error }
   return {
     ok: true,
     host: {
@@ -133,6 +138,7 @@ export function validateHost(input, existingNames) {
       kind: 'ssh',
       enabled: true,
       intervalSeconds: interval,
+      traffic: trafficCheck.traffic,
       ssh: { host, port, user, keyPath },
     },
   }

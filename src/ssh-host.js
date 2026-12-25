@@ -158,6 +158,7 @@ export class SshHost {
     this.caps = {
       nvidia: meta.nvidia,
       docker: meta.docker,
+      vnstat: meta.vnstat,
       cgroup_v2: meta.cgroup_v2,
       psi: meta.psi,
       ncpu: meta.ncpu,

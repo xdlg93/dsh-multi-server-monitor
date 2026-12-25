@@ -260,3 +260,35 @@ test('summary 的 host 字段必须是内部名，不能是显示名', async () 
   const summaryRoute = src.slice(src.indexOf("path: `${ROUTE_PREFIX}/summary`"), src.indexOf("path: `${ROUTE_PREFIX}/refresh`"))
   assert.ok(!/host: rt\.entry\.label/.test(summaryRoute), 'summary.host 不能返回显示名')
 })
+
+
+test('主机校验保留流量配置并拒绝坏配额', () => {
+  const base = { name: 'vps01', ssh: { host: '192.0.2.5', port: 22, user: 'root', keyPath: '' } }
+  const ok = validateHost({ ...base, traffic: { quota: '2TB', direction: 'tx', resetDay: 1, interface: '' } }, [])
+  assert.equal(ok.ok, true)
+  assert.equal(ok.host.traffic.quota, '2TB')
+  assert.equal(ok.host.traffic.direction, 'tx')
+  const bad = validateHost({ ...base, traffic: { quota: 'nope' } }, [])
+  assert.equal(bad.ok, false)
+})
+
+test('loadHosts 保留每台主机的流量配置', async () => {
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const root = await mkdtemp(join(tmpdir(), 'hosts-traffic-'))
+  await writeFile(join(root, 'hosts.json'), JSON.stringify({
+    version: 1,
+    hosts: [{
+      name: 'vps', label: 'vps', kind: 'ssh', enabled: true,
+      ssh: { host: '192.0.2.5', port: 22, user: 'root', keyPath: '' },
+      traffic: { quota: '2TB', direction: 'tx', resetDay: 1, interface: 'enp1s0' },
+    }],
+  }))
+  const list = await loadHosts(root, 'ignored')
+  const vps = list.hosts.find((h) => h.name === 'vps')
+  assert.deepEqual(vps.traffic, {
+    quota: '2TB', direction: 'tx', resetDay: 1, interface: 'enp1s0',
+  })
+  await rm(root, { recursive: true, force: true })
+})
