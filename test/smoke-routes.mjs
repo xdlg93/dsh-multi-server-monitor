@@ -52,7 +52,6 @@ const routes = []
 const ctx = new Context()
 ctx.provide('webServer', { register: (r) => { routes.push(r); return () => {} } })
 ctx.provide('tools', { register: () => {} })
-ctx.provide('timer', { interval: () => () => {} })
 await mod.apply(ctx, mod.Config({}))
 
 // 等一轮采集完成，让 lastRecord 有值：空记录不会触发渲染路径上的大部分代码

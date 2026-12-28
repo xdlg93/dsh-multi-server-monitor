@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.13
+
+### Fixed
+
+- Compatibility with DSH 0.4.0-rc.1. DSH 0.4 moved the timer service to
+  `std:timer`, so plugins injecting `timer` or reading `ctx.timer` no longer
+  activate. The plugin no longer injects `timer`; the collection loop uses a
+  standard interval with explicit cleanup, and the route smoke test no longer
+  provides a timer stub.
+
 ## 0.1.12
 
 ### Added

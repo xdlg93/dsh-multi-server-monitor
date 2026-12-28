@@ -32,7 +32,7 @@ import { adaptiveThresholds, describeAdaptive } from './src/adaptive.js'
 
 export const name = 'dsh-multi-server-monitor'
 
-export const inject = ['webServer', 'tools', 'timer']
+export const inject = ['webServer', 'tools']
 
 export const Config = z.object({
   dataDir: z.string().default(''),
@@ -937,15 +937,15 @@ export async function apply(ctx, config) {
   const beatSec = Math.min(intervalSec, ...hostList.hosts.filter((h) => h.kind === 'ssh')
     .map((h) => Math.max(30, Number(h.intervalSeconds) || remoteIntervalSec)), intervalSec)
 
-  // 拍子实际间隔：实测配置 60 秒却每 120 秒采一次，怀疑 ctx.timer.interval
-  // 的实际触发周期不是请求值。这里记录每拍的真实时刻，日志里一看就知道。
+  // 拍子实际间隔：实测配置 60 秒却每 120 秒采一次，怀疑定时器周期不是请求值。
+  // 这里记录每拍的真实时刻，日志里一看就知道。
   let lastBeatAt = 0
   let beatCount = 0
 
   ctx.effect(() => {
     ctx.logger?.info?.('dsh-multi-server-monitor: 调度器启动 拍子=%ds 主机=%s',
       beatSec, hostList.hosts.map((h) => `${h.name}:${h.kind === 'local' ? intervalSec : (h.intervalSeconds || remoteIntervalSec)}s`).join(', '))
-    const dispose = ctx.timer.interval(() => {
+    const timer = setInterval(() => {
       const now = Date.now()
       const since = lastBeatAt ? now - lastBeatAt : null
       lastBeatAt = now
@@ -968,7 +968,7 @@ export async function apply(ctx, config) {
       for (const rt of runtimes.values()) rt.lastRunAt = now - rt.intervalSec * 1000
       schedulerTick().catch(() => {})
     }, 1500)
-    return dispose
+    return () => clearInterval(timer)
   }, 'dsh-multi-server-monitor: collect loop')
 
   // ------------------------------------------------------------------
