@@ -190,6 +190,24 @@ test('每台主机的阈值文件互相独立', async () => {
   await rm(root, { recursive: true, force: true })
 })
 
+test('远程主机支持远端缓存目录配置及默认值', () => {
+  const live = validateHost(base, [])
+  assert.equal(live.host.spoolDir, '/var/lib/dsh-monitor/spool')
+  assert.equal(live.host.retentionDays, 7)
+
+  const spool = validateHost({
+    ...base,
+    name: 'web02',
+    spoolDir: '~/dsh-spool',
+    retentionDays: 14,
+  }, [])
+  assert.equal(spool.ok, true)
+  assert.equal(spool.host.spoolDir, '~/dsh-spool')
+  assert.equal(spool.host.retentionDays, 14)
+  assert.equal(validateHost({ ...base, spoolDir: '/tmp/a b' }, []).ok, false)
+  assert.equal(validateHost({ ...base, retentionDays: 0 }, []).ok, false)
+})
+
 test('调度器不能在采集结束后重写 lastRunAt', async () => {
   // 实际故障：tick() 结束时又写了一次 lastRunAt，等于把「上次采集时刻」
   // 推迟到采集结束，结果每两拍才采一次——配置 60 秒实际 120 秒，

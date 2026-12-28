@@ -399,9 +399,67 @@ What the monitored machine needs:
 - SSH with key-based login (`ssh-copy-id`). Passwords are not supported and are never stored.
 - `sh`, `awk` and `df`, which every Linux has.
 
-Nothing is installed there. Each sample runs one script that reads `/proc` and `/sys`, aggregates
-the result on that machine, and returns about 44 KB even with 4000 processes. On a 4-core machine
-that costs roughly one second of CPU per sample, which is why remote hosts default to 120 seconds.
+Normally nothing is installed there. Each sample runs one script that reads `/proc` and `/sys`,
+aggregates the result on that machine, and returns about 44 KB even with 4000 processes. On a
+4-core machine that costs roughly one second of CPU per sample, which is why remote hosts default
+to 120 seconds.
+
+### Optional remote timer cache
+
+For a remote host that must keep collecting while DSH is stopped, install the optional snapshot
+service on that host. There is no collection-mode switch: while the remote host is reachable the
+plugin always uses real-time SSH sampling; the cached snapshots are read automatically only when
+DSH was down or the remote host was unreachable and comes back, to fill the missing time range.
+The remote side only needs POSIX `sh`, `gzip`, `find`, `flock` (optional), and a systemd user or
+system timer. No Node.js or DSH is required on the monitored host.
+
+After adding the host in the DSH panel, the panel shows a copyable command pre-filled with the
+actual host name (for example `sudo sh '/path/to/dsh-multi-server-monitor/scripts/install-remote-cache.sh' 'web01' --data-dir '...'`).
+Run that one command on the monitoring host:
+
+```sh
+sudo sh /path/to/dsh-multi-server-monitor/scripts/install-remote-cache.sh web01
+```
+
+It reads the SSH address, user, key, spool directory, interval and retention from the host's entry
+in `hosts.json`, uploads the five remote files to `/tmp` over SSH, unpacks them, and runs the
+installer with remote `sudo`. If remote sudo needs a password, `ssh -t` prompts once. Use
+`--data-dir DIR` when DSH uses a custom data directory, or `--dry-run` to print the plan without
+connecting.
+
+For a manual installation, copy `src/remote-probe.sh`, `scripts/remote-snapshot.sh`,
+`scripts/install-remote-snapshot.sh`, `systemd/dsh-monitor-snapshot.service` and
+`systemd/dsh-monitor-snapshot.timer` to the remote host, then run the installer with the target
+settings. For example, as a normal SSH user:
+
+```sh
+sh install-remote-snapshot.sh \
+  --probe remote-probe.sh \
+  --snapshot remote-snapshot.sh \
+  --service dsh-monitor-snapshot.service \
+  --timer dsh-monitor-snapshot.timer \
+  --interval 120 --retention-days 7
+```
+
+The installer creates a `systemd --user` timer in `~/.config/systemd/user`, or a system unit when
+run as root. For a user timer to survive logout, an administrator must run
+`loginctl enable-linger <user>`. Snapshots are written as gzipped probe outputs under the spool
+directory (default `~/.local/share/dsh-monitor/spool` for user installs,
+`/var/lib/dsh-monitor/spool` for root), and files older than the retention window are pruned.
+
+In the host form, the optional remote cache directory must match the remote spool path (default
+`/var/lib/dsh-monitor/spool` for a root install; use `~/.local/share/dsh-monitor/spool` or the
+installer-reported path for a user install). The central collector does not poll the cache
+continuously in normal operation: if a live SSH sample is due after a time gap, or after earlier
+SSH failures, it reads cached snapshots newer than the last local sample, replays them with their
+own remote timestamps, and stores them in the normal `metrics-YYYY-MM-DD.jsonl` history. A sync
+cursor and the last raw snapshot are kept under `hosts/<name>/sync-state.json` and
+`hosts/<name>/last-snapshot.txt`.
+
+Backfilled samples from a DSH outage only restore metrics and trends: they do not trigger DSH-IM
+pushes, and the alert state is reset so the next live sample starts fresh. This cache currently
+captures the same metrics as `remote-probe.sh`; vnstat traffic and hardware RAID are not part of
+the snapshot yet.
 
 The probe drops kernel threads, merges plain processes by name, and expands containers and services
 per process so GPU memory can still be attributed to the right container.
@@ -448,8 +506,10 @@ Override in `cordis.patch.yml` if you need to:
 
 ## Limitations
 
-- **Collection only runs while the DSH Host runs.** If the Host is down, nothing is sampled.
-  For whole-machine failure detection, use an external monitor.
+- **Collection normally runs only while the DSH Host runs.** The local host and remote hosts in
+  live SSH mode stop sampling when DSH stops. Remote hosts with the timer cache installed keep writing local
+  snapshots, which DSH pulls and replays after it starts again. For remote machines that are
+  themselves down, use an external monitor.
 - **Memory attribution uses RSS unless the collector runs as root.** RSS counts shared memory once
   per process, so a process group can appear to use more than the machine has. Containers are
   unaffected because they read cgroup. The dashboard states which figure it shows.

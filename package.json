@@ -1,6 +1,6 @@
 {
   "name": "dsh-multi-server-monitor",
-  "version": "0.1.14",
+  "version": "0.1.15",
   "description": "Monitors the Linux servers your DSH can reach, local and over SSH: CPU, memory, GPU, disk and network, with threshold alerts that name the service or container responsible",
   "type": "module",
   "main": "index.js",
@@ -22,8 +22,11 @@
     "LICENSE",
     "scripts/dsh-raid-collect.sh",
     "scripts/install-raid-collector.sh",
+    "scripts/remote-snapshot.sh",
+    "scripts/install-remote-snapshot.sh",
     "systemd/*.service",
-    "systemd/*.timer"
+    "systemd/*.timer",
+    "scripts/install-remote-cache.sh"
   ],
   "scripts": {
     "test": "node --test test/*.test.js",

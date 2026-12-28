@@ -25,6 +25,13 @@ window.__ModuleLoader__.load({
       hostLocalNote: '本机只能改显示名与采集间隔，不能改连接参数。',
       hostUpdated: '已保存',
       hostInterval: '采集间隔（秒）',
+      hostSpoolDir: '远端缓存目录（可选）',
+      hostSpoolRetention: '缓存保留天数（可选）',
+      hostSpoolHint: '可选：安装远端定时缓存后，监控端停机或掉线恢复时自动补拉缺失历史，平时仍用实时 SSH；未安装可忽略缓存设置。',
+      remoteCacheInstallTitle: '远端定时缓存安装命令',
+      remoteCacheInstallHint: '在监控主机终端执行下面这一条命令，自动完成脚本上传、解包和 systemd timer 安装；远端 sudo 需要密码时会提示一次。',
+      copyCommand: '复制命令',
+      copied: '已复制',
       edit: '编辑',
       actions: '操作',
       hostAdd: '＋ 添加主机',
@@ -40,7 +47,7 @@ window.__ModuleLoader__.load({
       hostTesting: '连接中…',
       hostTestOk: '连接成功',
       hostAdded: '已添加',
-      hostHint: '目标机需要开启 SSH 并已配置免密登录（ssh-copy-id）。插件不在目标机上安装任何东西，只用 sh 和 awk 读 /proc。',
+      hostHint: '目标机需要开启 SSH 并已配置免密登录（ssh-copy-id）。默认不安装任何东西，只用 sh 和 awk 读 /proc；可选的远端定时缓存需先在目标机安装快照脚本和 systemd timer，安装后出现缺口会自动补拉。',
       hostRemoveTitle: '确认删除 {name}？',
       hostRemoveDetail: '将同时删除这台主机的全部历史数据：采集记录、告警事件快照、告警状态与推送记录。此操作不可恢复。',
       hostRemoveConfirmBtn: '确认删除',
@@ -239,6 +246,13 @@ window.__ModuleLoader__.load({
       hostLocalNote: 'The local host has no connection settings; only its display name and interval can change.',
       hostUpdated: 'Saved',
       hostInterval: 'Interval (seconds)',
+      hostSpoolDir: 'Remote cache directory (optional)',
+      hostSpoolRetention: 'Cache retention (days, optional)',
+      hostSpoolHint: 'Optional: with the remote timer cache installed, missing history is backfilled automatically after DSH downtime or a reconnect while live SSH stays primary; ignore this if no timer is installed.',
+      remoteCacheInstallTitle: 'Remote timer cache install command',
+      remoteCacheInstallHint: 'Run this single command on the monitoring host to upload the scripts, unpack them and install the systemd timer; remote sudo may prompt once for a password.',
+      copyCommand: 'Copy command',
+      copied: 'Copied',
       edit: 'Edit',
       actions: 'Actions',
       hostAdd: '+ Add host',
@@ -254,7 +268,7 @@ window.__ModuleLoader__.load({
       hostTesting: 'Connecting…',
       hostTestOk: 'Connected',
       hostAdded: 'Added',
-      hostHint: 'The target needs SSH enabled and key-based login (ssh-copy-id). Nothing is installed there; the probe only uses sh and awk to read /proc.',
+      hostHint: 'The target needs SSH enabled and key-based login (ssh-copy-id). Normally nothing is installed: the probe only uses sh and awk to read /proc. The optional remote timer cache needs the snapshot script and systemd timer installed on the target; the monitor then backfills gaps automatically.',
       hostRemoveTitle: 'Delete {name}?',
       hostRemoveDetail: 'This removes every record for this host: samples, incident snapshots, alert state and push history. It cannot be undone.',
       hostRemoveConfirmBtn: 'Delete',
@@ -2029,11 +2043,15 @@ window.__ModuleLoader__.load({
           trafficDirection: editing.traffic?.direction || 'tx',
           trafficResetDay: editing.traffic?.resetDay || 1,
           trafficInterface: editing.traffic?.interface || '',
+          spoolDir: editing.spool_dir || '/var/lib/dsh-monitor/spool',
+          retentionDays: editing.retention_days || 7,
         }
         : {
           name: '', label: '', host: '', port: 22, user: '', keyPath: '~/.ssh/id_ed25519',
           intervalSeconds: '', trafficQuota: '', trafficDirection: 'tx',
           trafficResetDay: 1, trafficInterface: '',
+          spoolDir: '/var/lib/dsh-monitor/spool',
+          retentionDays: 7,
         }))
       const [testing, setTesting] = React.useState(false)
       const [saving, setSaving] = React.useState(false)
@@ -2052,6 +2070,8 @@ window.__ModuleLoader__.load({
           },
           ...(editing.kind === 'ssh'
             ? {
+              spoolDir: form.spoolDir.trim(),
+              retentionDays: Number(form.retentionDays) || 7,
               ssh: {
                 host: form.host.trim(),
                 port: Number(form.port) || 22,
@@ -2071,6 +2091,8 @@ window.__ModuleLoader__.load({
             resetDay: Number(form.trafficResetDay) || 1,
             interface: form.trafficInterface.trim(),
           },
+          spoolDir: form.spoolDir.trim(),
+          retentionDays: Number(form.retentionDays) || 7,
           ssh: {
             host: form.host.trim(),
             port: Number(form.port) || 22,
@@ -2080,7 +2102,7 @@ window.__ModuleLoader__.load({
         })
 
       const field = (label, key, extra = {}) => h('label', { style: { display: 'flex', flexDirection: 'column', gap: '4px', flex: '1 1 160px' } },
-        h('span', { style: S.small }, label),
+        h('span', { style: { ...S.small, marginTop: 0 } }, label),
         h('input', {
           style: S.input,
           value: form[key],
@@ -2099,7 +2121,7 @@ window.__ModuleLoader__.load({
         return { ok: r.ok, data: await r.json().catch(() => ({})) }
       }
 
-      return h('div', { style: { ...S.panel, borderColor: 'var(--dsw-alias-border-strong, #94a3b8)' } },
+      return h('div', { style: { ...S.panel, gap: '12px', borderColor: 'var(--dsw-alias-border-strong, #94a3b8)' } },
         h('div', { style: S.panelHeader },
           h('div', { style: S.sectionTitle },
             isEdit ? `${t('hostEdit')}：${editing.label || editing.name}` : t('hostAdd')),
@@ -2118,25 +2140,43 @@ window.__ModuleLoader__.load({
           isEdit && editing.kind === 'local' ? null : field(t('hostKeyPath'), 'keyPath'),
           field(t('hostInterval'), 'intervalSeconds', { type: 'number', placeholder: '60' }),
         ),
-        h('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '8px' } },
-          field(t('hostTrafficQuota'), 'trafficQuota', { placeholder: '2TB' }),
-          h('label', { style: { display: 'flex', flexDirection: 'column', gap: '4px', flex: '1 1 160px' } },
-            h('span', { style: S.small }, t('hostTrafficDirection')),
-            h('select', {
-              style: { ...S.select, maxWidth: 'none', width: '100%' },
-              value: form.trafficDirection,
-              onChange: (e) => setForm({ ...form, trafficDirection: e.target.value }),
-            },
-            h('option', { value: 'tx' }, t('trafficDirTx')),
-            h('option', { value: 'rx' }, t('trafficDirRx')),
-            h('option', { value: 'total' }, t('trafficDirTotal')),
-            )),
-          field(t('hostTrafficResetDay'), 'trafficResetDay', { type: 'number', min: 1, max: 30 }),
-          field(t('hostTrafficInterface'), 'trafficInterface', { placeholder: 'auto' }),
+        (!isEdit || editing.kind !== 'local')
+          ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+            h('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap' } },
+              field(t('hostSpoolDir'), 'spoolDir', { placeholder: '/var/lib/dsh-monitor/spool' }),
+              field(t('hostSpoolRetention'), 'retentionDays', { type: 'number', min: 1, max: 365 }),
+            ),
+            h('div', { style: { ...S.small, marginTop: 0 } }, t('hostSpoolHint')),
+          )
+          : null,
+        isEdit && editing.kind === 'ssh' && editing.install_command
+          ? h(RemoteCacheCommand, {
+            host: editing.name,
+            command: editing.install_command,
+            t,
+          })
+          : null,
+        h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+          h('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap' } },
+            field(t('hostTrafficQuota'), 'trafficQuota', { placeholder: '2TB' }),
+            h('label', { style: { display: 'flex', flexDirection: 'column', gap: '4px', flex: '1 1 160px' } },
+              h('span', { style: { ...S.small, marginTop: 0 } }, t('hostTrafficDirection')),
+              h('select', {
+                style: { ...S.select, maxWidth: 'none', width: '100%' },
+                value: form.trafficDirection,
+                onChange: (e) => setForm({ ...form, trafficDirection: e.target.value }),
+              },
+              h('option', { value: 'tx' }, t('trafficDirTx')),
+              h('option', { value: 'rx' }, t('trafficDirRx')),
+              h('option', { value: 'total' }, t('trafficDirTotal')),
+              )),
+            field(t('hostTrafficResetDay'), 'trafficResetDay', { type: 'number', min: 1, max: 30 }),
+            field(t('hostTrafficInterface'), 'trafficInterface', { placeholder: 'auto' }),
+          ),
+          h('div', { style: { ...S.small, marginTop: 0 } },
+            t('hostTrafficHint', { direction: t(trafficDirKey(form.trafficDirection, true)) })),
         ),
-        h('div', { style: { ...S.small, marginTop: '4px' } },
-          t('hostTrafficHint', { direction: t(trafficDirKey(form.trafficDirection, true)) })),
-        h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', marginTop: '10px' } },
+        h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center' } },
           h('button', {
             style: S.btn,
             disabled: testing || !form.host.trim(),
@@ -2166,10 +2206,10 @@ window.__ModuleLoader__.load({
                   setMsg({ ok: false, text: r.data.error || `HTTP` })
                 } else if (isEdit) {
                   setMsg({ ok: true, text: t('hostUpdated') })
-                  onSaved(editing.name)
+                  onSaved(editing.name, r.data)
                 } else {
                   setMsg({ ok: true, text: `${t('hostAdded')}：${r.data.added}（${r.data.detail || ''}）` })
-                  onAdded(r.data.added)
+                  onAdded(r.data.added, r.data)
                 }
               } catch (e) {
                 setMsg({ ok: false, text: String(e?.message || e) })
@@ -2181,7 +2221,77 @@ window.__ModuleLoader__.load({
           h('button', { style: S.btn, onClick: onClose }, t('cancel')),
         ),
         msg ? h('div', { style: msg.ok ? S.ok : S.notice }, msg.text) : null,
-        h('div', { style: S.small }, t('hostHint')),
+        h('div', { style: { ...S.small, marginTop: 0, lineHeight: 1.4 } }, t('hostHint')),
+      )
+    }
+
+    /** 添加/编辑远端主机成功后显示可复制的远端定时缓存安装命令。 */
+    function RemoteCacheCommand({ host, command, t, onDismiss }) {
+      const [copied, setCopied] = React.useState(false)
+      const ref = React.useRef(null)
+      const timer = React.useRef(null)
+      React.useEffect(() => () => {
+        if (timer.current) clearTimeout(timer.current)
+      }, [])
+      const selectText = () => {
+        const el = ref.current
+        if (!el) return
+        try {
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          const sel = window.getSelection()
+          if (sel) {
+            sel.removeAllRanges()
+            sel.addRange(range)
+          }
+          el.focus?.()
+        } catch {
+          // 忽略不支持 Range 的旧浏览器
+        }
+      }
+      const copy = async () => {
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(command)
+          } else {
+            selectText()
+            if (!document.execCommand('copy')) throw new Error('copy failed')
+          }
+          setCopied(true)
+          if (timer.current) clearTimeout(timer.current)
+          timer.current = setTimeout(() => setCopied(false), 2000)
+        } catch {
+          selectText()
+        }
+      }
+      const cmdClass = 'dsh-multi-server-monitor-cache-command'
+      return h('div', {
+        style: { display: 'flex', flexDirection: 'column', gap: '4px' },
+      },
+        h('style', null,
+          `.${cmdClass}{box-sizing:border-box;width:100%;max-width:100%;margin:0;padding:6px 8px;` +
+          `border:1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,.3));border-radius:6px;` +
+          `background:transparent;color:inherit;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;` +
+          `font-size:11px;line-height:1.5;white-space:nowrap;overflow-x:auto;overflow-y:hidden;` +
+          `scrollbar-width:thin;user-select:text;cursor:text;}` +
+          `.${cmdClass}::-webkit-scrollbar{height:6px;}` +
+          `.${cmdClass}::-webkit-scrollbar-thumb{background:rgba(128,128,128,.45);border-radius:3px;}` +
+          `@media(max-width:720px){.${cmdClass}{white-space:pre-wrap;word-break:break-all;overflow-x:hidden;}}`),
+        h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+          h('div', { style: { fontSize: '12px', fontWeight: 400 } }, t('remoteCacheInstallTitle')),
+          h('button', {
+            style: { ...S.btn, padding: '2px 10px', fontSize: '11px' },
+            onClick: copy,
+          }, copied ? t('copied') : t('copyCommand')),
+        ),
+        h('div', { style: { ...S.small, marginTop: 0, lineHeight: 1.4 } }, t('remoteCacheInstallHint')),
+        h('pre', {
+          ref,
+          className: cmdClass,
+          tabIndex: 0,
+          onClick: selectText,
+          children: command,
+        }),
       )
     }
 
@@ -2239,6 +2349,7 @@ window.__ModuleLoader__.load({
       const [showForm, setShowForm] = React.useState(false)
       const [editing, setEditing] = React.useState(null)
       const [pendingRemove, setPendingRemove] = React.useState(null)
+      const [cacheInstall, setCacheInstall] = React.useState(null)
 
       React.useEffect(() => {
         let alive = true
@@ -2398,17 +2509,43 @@ window.__ModuleLoader__.load({
             onSelect: selectHost,
             // 正在编辑时点「添加主机」：清掉编辑对象并强制打开空白表单，
             // 而不是把表单关掉（之前的 toggle 在编辑态下表现为「点一下就没」）
-            onAdd: () => { setEditing(null); setShowForm(true) },
+            onAdd: () => { setEditing(null); setShowForm(true); setCacheInstall(null) },
             t,
           })
           : null,
         showForm
           ? h(HostForm, {
+            // 不同主机必须重新挂载表单；否则从 vultr 切到 code 时
+            // useState 初始值仍是上一台主机，只有直接读 editing 的标题/命令会变。
+            key: editing ? `edit:${editing.name}` : 'add',
             t,
             editing,
             onClose: () => { setShowForm(false); setEditing(null) },
-            onAdded: (name) => { setShowForm(false); setEditing(null); setHost(name); setTick((x) => x + 1) },
-            onSaved: () => { setShowForm(false); setEditing(null); setTick((x) => x + 1) },
+            onAdded: (name, result) => {
+              const command = result?.install_command
+                || (result?.hosts || []).find((h) => h.name === name)?.install_command
+              setShowForm(false)
+              setEditing(null)
+              setHost(name)
+              setCacheInstall(command ? { host: name, command } : null)
+              setTick((x) => x + 1)
+            },
+            onSaved: (name, result) => {
+              const command = result?.install_command
+                || (result?.hosts || []).find((h) => h.name === name)?.install_command
+              setShowForm(false)
+              setEditing(null)
+              setCacheInstall(command ? { host: name, command } : null)
+              setTick((x) => x + 1)
+            },
+          })
+          : null,
+        cacheInstall
+          ? h(RemoteCacheCommand, {
+            host: cacheInstall.host,
+            command: cacheInstall.command,
+            t,
+            onDismiss: () => setCacheInstall(null),
           })
           : null,
         hosts.length > 0

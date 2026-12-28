@@ -1,0 +1,12 @@
+[Unit]
+Description=Capture a DSH monitor snapshot on a schedule
+
+[Timer]
+# 开机 30 秒后开始，之后默认每 120 秒一次（安装脚本会按 --interval 改写）
+OnBootSec=30s
+OnUnitActiveSec=120s
+AccuracySec=2s
+Unit=dsh-monitor-snapshot.service
+
+[Install]
+WantedBy=timers.target

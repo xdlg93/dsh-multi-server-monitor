@@ -126,47 +126,17 @@ export class SshHost {
       this.failures += 1
       return null
     }
-    const sections = R.splitSections(res.stdout)
-    if (!sections.META) {
+    const parsed = R.parseRemoteSnapshot(res.stdout)
+    if (!parsed) {
       this.lastError = '远端脚本没有返回 META，可能不是 Linux 或 sh 不兼容'
       this.failures += 1
       return null
-    }
-    const meta = R.parseMeta(sections.META)
-    const parsed = {
-      at: Date.now(),
-      meta,
-      sections,
-      cpu: R.parseCpu(sections.CPU),
-      load: R.parseLoad(sections.LOAD),
-      psi: R.parsePsi(sections.PSI),
-      mem: R.parseMemInfo(sections.MEM),
-      mounts: R.parseMounts(sections.MOUNTS),
-      df: R.parseDf(sections.DF),
-      diskstats: sections.DISKSTATS || null,
-      netdev: sections.NETDEV || null,
-      snmp: sections.SNMP || null,
-      procs: R.parseProcs(sections.PROCS),
-      cgroups: R.parseCgroups(sections.CGROUPS),
-      gpu: R.parseGpu(sections.GPU),
-      docker: R.parseDocker(sections.DOCKER),
     }
     this.snap = parsed
     this.lastError = null
     this.failures = 0
     this.lastOkAt = Date.now()
-    this.caps = {
-      nvidia: meta.nvidia,
-      docker: meta.docker,
-      vnstat: meta.vnstat,
-      cgroup_v2: meta.cgroup_v2,
-      psi: meta.psi,
-      ncpu: meta.ncpu,
-      mem_total_bytes: meta.mem_total_bytes,
-      platform: 'linux',
-      // 远端按登录用户身份跑脚本；非 root 读不到 smaps_rollup，只能用 RSS
-      can_pss: false,
-    }
+    this.caps = parsed.caps
     return parsed
   }
 

@@ -21,6 +21,20 @@ export const HOST_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
  */
 export const HOST_LABEL_RE = /^[^\n\r\0/\\]{1,32}$/
 
+export const DEFAULT_SPOOL_DIR = '/var/lib/dsh-monitor/spool'
+export const DEFAULT_SPOOL_RETENTION_DAYS = 7
+export const SPOOL_DIR_RE = /^(?:\/|~\/)[A-Za-z0-9._/-]{1,199}$/
+
+export function normalizeSpoolConfig(input = {}) {
+  const spoolDir = typeof input?.spoolDir === 'string' && SPOOL_DIR_RE.test(input.spoolDir.trim())
+    ? input.spoolDir.trim()
+    : DEFAULT_SPOOL_DIR
+  const retentionDays = Number.isInteger(Number(input?.retentionDays)) && Number(input.retentionDays) >= 1 && Number(input.retentionDays) <= 365
+    ? Number(input.retentionDays)
+    : DEFAULT_SPOOL_RETENTION_DAYS
+  return { spoolDir, retentionDays }
+}
+
 export function hostsPath(dataDir) {
   return join(dataDir, 'hosts.json')
 }
@@ -57,6 +71,7 @@ export async function loadHosts(dataDir, localName = 'local') {
       continue
     }
     if (h.kind !== 'ssh' || !h.ssh?.host) continue
+    const spool = normalizeSpoolConfig(h)
     out.push({
       name: h.name,
       label,
@@ -64,6 +79,8 @@ export async function loadHosts(dataDir, localName = 'local') {
       enabled: h.enabled !== false,
       intervalSeconds: h.intervalSeconds ?? null,
       traffic: normalizeTrafficConfig(h.traffic),
+      spoolDir: spool.spoolDir,
+      retentionDays: spool.retentionDays,
       ssh: {
         host: String(h.ssh.host),
         port: Number(h.ssh.port) || 22,
@@ -130,6 +147,15 @@ export function validateHost(input, existingNames) {
   }
   const trafficCheck = validateTrafficConfig(input?.traffic)
   if (!trafficCheck.ok) return { ok: false, error: trafficCheck.error }
+  let spoolDir = String(input?.spoolDir ?? DEFAULT_SPOOL_DIR).trim() || DEFAULT_SPOOL_DIR
+  if (!SPOOL_DIR_RE.test(spoolDir)) {
+    return { ok: false, error: '远端缓存目录格式不对，只接受绝对路径或 ~/ 开头路径' }
+  }
+  const retentionRaw = input?.retentionDays ?? DEFAULT_SPOOL_RETENTION_DAYS
+  const retentionDays = Number(retentionRaw)
+  if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 365) {
+    return { ok: false, error: '远端缓存保留天数必须在 1-365 之间' }
+  }
   return {
     ok: true,
     host: {
@@ -139,6 +165,8 @@ export function validateHost(input, existingNames) {
       enabled: true,
       intervalSeconds: interval,
       traffic: trafficCheck.traffic,
+      spoolDir,
+      retentionDays,
       ssh: { host, port, user, keyPath },
     },
   }

@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.1.15
+
+### Added
+
+- Optional remote timer cache for SSH hosts. A systemd timer on the remote host
+  writes gzipped `remote-probe.sh` snapshots into a local spool while DSH is
+  stopped; when DSH comes back or a previously unreachable host reconnects,
+  the monitor automatically pulls snapshots newer than the last local sample,
+  replays them with their own remote timestamps into the normal metrics
+  history, skips DSH-IM pushes for backfilled data, and resets the alert state
+  for fresh live samples.
+- `scripts/remote-snapshot.sh`, the `dsh-monitor-snapshot` systemd service/timer
+  templates, and `scripts/install-remote-snapshot.sh` for remote installation.
+- `scripts/install-remote-cache.sh`: one command on the monitoring host reads
+  the selected host from `hosts.json`, uploads the five remote files, unpacks
+  them and runs the remote installer with sudo.
+- The host form shows a copyable install command for existing SSH hosts and
+  after adding a host; the command uses the actual internal host name, script
+  path and DSH data directory.
+
+### Fixed
+
+- Switching the edit target between hosts now remounts the host form, so fields
+  other than the heading and install command no longer keep the previous
+  host's values.
+- Host form spacing is consistent; explanatory text sits closer to its field
+  than section rows. The install command is a single-line scrollable field on
+  desktop and wraps on narrow screens.
+- Host cache fields no longer act as a manual collection-mode selector: live
+  SSH remains primary whenever the host is reachable, and cached snapshots are
+  read automatically only to fill a detected gap.
+
 ## 0.1.14
 
 ### Added

@@ -19,10 +19,14 @@ import z from '@deepseek-ai/schemastery'
 import { Sampler } from './src/sampler.js'
 import { LocalHost, probeLocalCapabilities } from './src/host.js'
 import { localDay } from './src/day.js'
-import { loadHosts, saveHosts, validateHost, hostDataDir, HOST_LABEL_RE } from './src/hosts.js'
+import {
+  loadHosts, saveHosts, validateHost, hostDataDir, HOST_LABEL_RE,
+  DEFAULT_SPOOL_DIR, SPOOL_DIR_RE, DEFAULT_SPOOL_RETENTION_DAYS,
+} from './src/hosts.js'
 import { readVnstat, summarizeTraffic, validateTrafficConfig, VNSTAT_TTL_MS } from './src/vnstat.js'
 import { migrateLocalData } from './src/migrate.js'
 import { SshHost, testSsh } from './src/ssh-host.js'
+import { syncRemoteSpool } from './src/remote-spool.js'
 import { buildTrend } from './src/trend.js'
 import {
   computeBaseline, RULES as BASELINE_RULES, analyzeSamplingGaps,
@@ -92,6 +96,10 @@ async function readJson(req, limit = 64 * 1024) {
 }
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 
+function shellQuoteArg(value) {
+  return `'${String(value).replace(/'/g, `'\\''`)}'`
+}
+
 function json(res, status, value) {
   if (res.destroyed || res.writableEnded) return
   const body = JSON.stringify(value)
@@ -150,6 +158,12 @@ export async function apply(ctx, config) {
   // 给相对路径没法复制执行。
   const pluginRoot = dirname(fileURLToPath(import.meta.url))
   const raidInstallerPath = join(pluginRoot, 'scripts', 'install-raid-collector.sh')
+  const cacheInstallerPath = join(pluginRoot, 'scripts', 'install-remote-cache.sh')
+
+  /** 给新添加/编辑的 SSH 主机生成一条可复制的远端缓存安装命令。 */
+  function cacheInstallCommandFor(hostName) {
+    return `sudo sh ${shellQuoteArg(cacheInstallerPath)} ${shellQuoteArg(hostName)} --data-dir ${shellQuoteArg(dataDir)}`
+  }
 
   const localDataDir = hostDataDir(dataDir, localEntry.name)
   await migrateLocalData(dataDir, localDataDir)
@@ -508,6 +522,7 @@ export async function apply(ctx, config) {
       vnstat: null,       // vnstat 采集结果（5 分钟缓存）
       vnstatAt: 0,
       trafficSummary: null,
+      spoolSync: null,
     }
   }
 
@@ -548,6 +563,26 @@ export async function apply(ctx, config) {
     }
   }
   await ensureHostDirs()
+
+  // 启动时恢复每台主机上一次的 latest 快照；如果是远端 spool 模式，
+  // 调度器启动后会先补拉停机期间的缓存。
+  for (const rt of runtimes.values()) {
+    try {
+      const latest = JSON.parse(await readFile(join(rt.dataDir, 'latest.json'), 'utf8'))
+      if (latest && typeof latest === 'object') {
+        rt.lastRecord = latest
+        if (latest.capabilities && typeof latest.capabilities === 'object') rt.caps = latest.capabilities
+      }
+    } catch {
+      // 还没有历史快照
+    }
+    try {
+      const sync = JSON.parse(await readFile(join(rt.dataDir, 'sync-state.json'), 'utf8'))
+      if (sync && typeof sync === 'object') rt.spoolSync = sync
+    } catch {
+      // 还没有同步状态
+    }
+  }
 
   // 停用期间采集中断过就重新计时，否则基线会永远卡在覆盖率不足。
   // 基线按主机独立，所以每台都要查一遍。
@@ -597,6 +632,10 @@ export async function apply(ctx, config) {
           ? intervalSec
           : remoteIntervalSec)),
         traffic: entry.traffic || null,
+        install_command: entry.kind === 'ssh' ? cacheInstallCommandFor(entry.name) : null,
+        spool_dir: entry.kind === 'ssh' ? (entry.spoolDir || DEFAULT_SPOOL_DIR) : null,
+        retention_days: entry.kind === 'ssh' ? (entry.retentionDays || DEFAULT_SPOOL_RETENTION_DAYS) : null,
+        spool_sync: rt?.spoolSync || null,
         last_duration_ms: rt?.lastDurationMs ?? null,
         last_ok_at: rec?.ts_ms || null,
         metrics: rec ? {
@@ -634,8 +673,9 @@ export async function apply(ctx, config) {
   }
 
   async function writeMetrics(rt, rec) {
-    // 文件名用本地日期，读取端（baseline / trend）也统一用 localDay，见 src/day.js
-    const day = localDay(new Date())
+    // 文件名用样本自身的本地日期（回放时也必须如此），
+    // 读取端（baseline / trend）统一用 localDay，见 src/day.js。
+    const day = localDay(new Date(rec.ts_ms || Date.now()))
     const { appendFile } = await import('node:fs/promises')
     // 目录可能在运行期被删掉（用户清理、迁移），写之前补一次，失败也只是这一轮少一条
     await mkdir(join(rt.dataDir, 'metrics'), { recursive: true }).catch(() => {})
@@ -644,6 +684,19 @@ export async function apply(ctx, config) {
       `${JSON.stringify(rec)}\n`,
       'utf8',
     )
+  }
+
+  /** 最新快照缓存：DSH 启动后无需等一轮采集就能显示上次/回放后的数据。 */
+  async function writeLatest(rt, rec) {
+    const target = join(rt.dataDir, 'latest.json')
+    const tmp = `${target}.tmp`
+    try {
+      await writeFile(tmp, JSON.stringify(rec), 'utf8')
+      const { rename } = await import('node:fs/promises')
+      await rename(tmp, target)
+    } catch {
+      // 看板缓存失败不影响采集与告警
+    }
   }
 
   async function pushMessage(text, rec) {
@@ -713,6 +766,189 @@ export async function apply(ctx, config) {
     return data
   }
 
+  /**
+   * 处理一条采样记录：TCP 滑动窗口、落盘、最新快照、告警状态机与推送。
+   *
+   * opts.skipAlerts = true 时只写指标并推进 TCP 状态，不判定/不推送，
+   * 用于回放停机期间的历史快照；opts.resetAlerts = true 时把告警状态清空，
+   * 让恢复后的实时样本重新开始判定。
+   */
+  async function recordSample(rt, rec, opts = {}) {
+    const state = await A.loadState(rt.dataDir)
+    rt.thresholds = await loadHostThresholds(rt.entry.name)
+
+    // TCP 重传率走滑动窗口，写进记录供判定与趋势图使用。
+    // 必须在 writeMetrics 之前算好，否则落盘记录里这个字段永远是空的。
+    const retransPct = A.rollingRetrans(state, rec.net?.tcp)
+    if (rec.net?.tcp) rec.net.tcp.retrans_pct = retransPct
+
+    await writeMetrics(rt, rec)
+    await writeLatest(rt, rec)
+    rt.lastRecord = rec
+    if (rec.capabilities && typeof rec.capabilities === 'object') rt.caps = rec.capabilities
+
+    if (opts.skipAlerts) {
+      if (opts.resetAlerts) state.alerts = {}
+      await A.saveState(rt.dataDir, state)
+      return
+    }
+
+    // 策略来自 settings.json（看板可改）优先，其次 cordis.patch.yml
+    const policy = alertPolicy()
+    const cfg = {
+      alert: {
+        enabled: policy.enabled,
+        for_samples: policy.forSamples,
+        hysteresis_pct: policy.hysteresisPct,
+        cooldown_minutes: policy.cooldownMinutes,
+        daily_limit: policy.dailyLimit,
+        notify_recovery: policy.notifyRecovery,
+      },
+      // 每台主机用各自的阈值：基线推荐按主机独立写盘，互不覆盖
+      thresholds: rt.thresholds || thresholds,
+    }
+    const { firing, recovered } = A.evaluate(rec, cfg, state)
+
+    for (const r of recovered) {
+      await A.appendLog(rt.dataDir, `${new Date().toISOString()}  RECOVER  ${r.key} value=${r.value}`)
+    }
+
+    // 恢复通知：只有标了 notify 的项才推（RAID 换盘、重建完成），
+    // 普通指标回落不打扰。全局 notify_recovery 打开时全部推。
+    const notifyRecovered = recovered.filter((r) => r.notify && !r.record_only)
+    if (notifyRecovered.length && (cfg.alert.enabled ?? true)) {
+      const text = A.renderRecoveryMessage(notifyRecovered, rt.entry.label || rt.entry.name)
+      if (text) {
+        const res = await pushMessage(text, rec)
+        await A.appendLog(rt.dataDir,
+          `${new Date().toISOString()}  RECOVER-PUSH  ${res.status} ${res.reason || ''}`.trimEnd())
+      }
+    }
+
+    if (firing.length && (cfg.alert.enabled ?? true)) {
+      const attrs = {}
+      const paths = {}
+      const context = {
+        oom: [],
+        containers: rec.containers || [],
+        top_procs: rec.attr?.top_procs || [],
+      }
+      for (const a of firing) {
+        attrs[a.key] = A.attribute(rec, a.key)
+        try {
+          paths[a.key] = await A.writeIncident(rt.dataDir, rec, a, attrs[a.key], context)
+        } catch {
+          paths[a.key] = null
+        }
+      }
+
+      // 记录但不推送的指标照常写事故与日志，只是不进入 DSH-IM 推送。
+      const notifyAlerts = firing.filter((a) => !a.record_only)
+
+      // 每日上限只约束真正要推送的通知；仅记录告警不占用推送额度。
+      const limit = Number(cfg.alert.daily_limit ?? 0)
+      const today = new Date().toISOString().slice(0, 10)
+      const sentToday = (state.push_log || []).filter(
+        (p) => p.day === today && p.status === 'sent',
+      ).length
+
+      let pushResult
+      let reason
+      if (notifyAlerts.length === 0) {
+        reason = '记录但不推送'
+        pushResult = { status: 'skipped', reason }
+      } else if (limit > 0 && sentToday >= limit) {
+        reason = `已达每日上限 ${limit} 次，仅记录不推送`
+        pushResult = { status: 'skipped', reason }
+      } else {
+        const text = A.renderMessage(notifyAlerts, attrs, rt.entry.label || rt.entry.name)
+        pushResult = await pushMessage(text, rec)
+        if (pushResult.status === 'sent' || pushResult.status === 'queued') {
+          for (const a of notifyAlerts) {
+            state.alerts[a.key].last_push = new Date().toISOString()
+          }
+        }
+        reason = pushResult.reason || pushResult.status
+      }
+
+      state.push_log = [...(state.push_log || []), {
+        at: new Date().toISOString(),
+        day: today,
+        status: pushResult.status,
+        alerts: (notifyAlerts.length ? notifyAlerts : firing).map((a) => a.key),
+        reason,
+      }].slice(-500)
+
+      const lines = [`${new Date().toISOString()}  ALERT  ${reason}`]
+      for (const a of firing) {
+        const at = attrs[a.key]
+        lines.push(`  ${a.level.padEnd(8)} ${a.key.padEnd(28)} value=${a.value} limit=${a.limit}`
+          + ` top=${at.units[0]?.name ?? '-'} share=${at.top_share_pct ?? '-'}%`
+          + (a.record_only ? '  [记录但不推送]' : ''))
+        if (paths[a.key]) lines.push(`           现场: ${paths[a.key]}`)
+      }
+      await A.appendLog(rt.dataDir, lines.join('\n'))
+    }
+
+    await A.saveState(rt.dataDir, state)
+  }
+
+  /** 每轮/每次补拉后的维护：基线缓存刷新与保留策略。 */
+  async function afterSample(rt) {
+    // 基线缓存：每台主机各算各的，结果写进自己的 state.json。
+    // 远程主机同样要学自己的阈值，否则两台机器会共用一套推荐值。
+    try {
+      await refreshBaselineCache({
+        dataDir: rt.dataDir,
+        thresholds: rt.thresholds || await loadHostThresholds(rt.entry.name),
+      })
+    } catch (e) {
+      ctx.logger?.warn?.('dsh-multi-server-monitor: [%s] 基线计算失败 %s',
+        rt.entry.name, String(e?.message || e))
+    }
+
+    // 保留策略
+    const storage = live(config, 'storage', {}) || {}
+    await A.purgeMetrics(rt.dataDir, storage.metricsRetentionDays ?? 14)
+    await A.purgeIncidents(rt.dataDir, storage.incidentsRetentionDays ?? 90)
+    await A.rotateLog(rt.dataDir, storage.logMaxBytes ?? 10 * 1024 * 1024, storage.logKeep ?? 5)
+  }
+
+  /**
+   * 自动补拉远端定时缓存：仅在监控端重启/掉线恢复后，用远端 timer 缓存的
+   * 快照补齐 lastRecord 时间点之后的历史数据。缓存数据只写指标和趋势，
+   * 不触发 DSH-IM 推送，并在补拉后重置告警状态，后续由实时采集重新判定。
+   */
+  async function syncSpoolGap(rt, sinceTs) {
+    const startedAt = Date.now()
+    const hostName = rt.entry.label || rt.entry.name
+    let imported = 0
+    const summary = await syncRemoteSpool({
+      host: rt.host,
+      hostName,
+      dataDir: rt.dataDir,
+      spoolDir: rt.entry.spoolDir || '/var/lib/dsh-monitor/spool',
+      sinceTs,
+      onBatch: async (records) => {
+        for (const rec of records) {
+          if (!(Number(rec.ts_ms) > sinceTs)) continue
+          await recordSample(rt, rec, { skipAlerts: true })
+          imported += 1
+        }
+      },
+    })
+    if (imported > 0) {
+      const state = await A.loadState(rt.dataDir)
+      state.alerts = {}
+      await A.saveState(rt.dataDir, state)
+      await A.appendLog(rt.dataDir,
+        `${new Date().toISOString()}  SPOOL-SYNC  files=${summary.files} records=${imported} errors=${summary.errors} since=${sinceTs}`)
+    }
+    rt.spoolSync = summary.state
+    rt.lastDurationMs = Math.max(0, Date.now() - startedAt)
+    return { ...summary, imported }
+  }
+
   async function tick(rt) {
     if (rt.running) return
     const startedAt = Date.now()
@@ -729,6 +965,19 @@ export async function apply(ctx, config) {
           rt.lastError = rt.host.lastError || 'SSH 采集失败'
           await A.appendLog(rt.dataDir, `${new Date().toISOString()}  HOST-FAIL  ${rt.lastError}`)
           return
+        }
+        // 只有监控端曾停机/采集曾失败导致时间断层时，才自动补读远端 timer 缓存。
+        // 平时远端可连接时继续使用实时 SSH 数据，不需要用户切换采集方式。
+        const previousTs = Number(rt.lastRecord?.ts_ms) || 0
+        const gapThresholdMs = Math.max(rt.intervalSec * 1000, 60000)
+        if (previousTs > 0 && (rt.failures > 0 || Date.now() - previousTs > gapThresholdMs)) {
+          try {
+            await syncSpoolGap(rt, previousTs)
+          } catch (e) {
+            rt.spoolSync = { ...(rt.spoolSync || {}), last_error: String(e?.message || e) }
+            await A.appendLog(rt.dataDir,
+              `${new Date().toISOString()}  SPOOL-SYNC-FAIL  ${String(e?.message || e)}`).catch(() => {})
+          }
         }
         if (!rt.sampler) {
           rt.caps = rt.host.caps
@@ -760,7 +1009,6 @@ export async function apply(ctx, config) {
       // 流量摘要（vnstat，5 分钟缓存）；没有 vnstat 时保持缺省，不影响其他指标
       await refreshTraffic(rt).catch(() => {})
       if (rt.trafficSummary) rec.traffic = rt.trafficSummary
-      rt.lastRecord = rec
       rt.lastError = null
       rt.failures = 0
       // 不要在这里写 lastRunAt：调度器已在采集开始前写过。
@@ -769,132 +1017,8 @@ export async function apply(ctx, config) {
       // 这里只记录本轮耗时，供看板显示和诊断使用。
       rt.lastDurationMs = Date.now() - startedAt
 
-      const state = await A.loadState(rt.dataDir)
-      rt.thresholds = await loadHostThresholds(rt.entry.name)
-
-      // TCP 重传率走滑动窗口，写进记录供判定与趋势图使用。
-      // 必须在 writeMetrics 之前算好，否则落盘记录里这个字段永远是空的。
-      const retransPct = A.rollingRetrans(state, rec.net?.tcp)
-      if (rec.net?.tcp) rec.net.tcp.retrans_pct = retransPct
-
-      await writeMetrics(rt, rec)
-
-      // 策略来自 settings.json（看板可改）优先，其次 cordis.patch.yml
-      const policy = alertPolicy()
-      const cfg = {
-        alert: {
-          enabled: policy.enabled,
-          for_samples: policy.forSamples,
-          hysteresis_pct: policy.hysteresisPct,
-          cooldown_minutes: policy.cooldownMinutes,
-          daily_limit: policy.dailyLimit,
-          notify_recovery: policy.notifyRecovery,
-        },
-        // 每台主机用各自的阈值：基线推荐按主机独立写盘，互不覆盖
-        thresholds: rt.thresholds || thresholds,
-      }
-      const { firing, recovered } = A.evaluate(rec, cfg, state)
-
-      for (const r of recovered) {
-        await A.appendLog(rt.dataDir, `${new Date().toISOString()}  RECOVER  ${r.key} value=${r.value}`)
-      }
-
-      // 恢复通知：只有标了 notify 的项才推（RAID 换盘、重建完成），
-      // 普通指标回落不打扰。全局 notify_recovery 打开时全部推。
-      const notifyRecovered = recovered.filter((r) => r.notify && !r.record_only)
-      if (notifyRecovered.length && (cfg.alert.enabled ?? true)) {
-        const text = A.renderRecoveryMessage(notifyRecovered, rt.entry.label || rt.entry.name)
-        if (text) {
-          const res = await pushMessage(text, rec)
-          await A.appendLog(rt.dataDir,
-            `${new Date().toISOString()}  RECOVER-PUSH  ${res.status} ${res.reason || ''}`.trimEnd())
-        }
-      }
-
-      if (firing.length && (cfg.alert.enabled ?? true)) {
-        const attrs = {}
-        const paths = {}
-        const context = {
-          oom: [],
-          containers: rec.containers || [],
-          top_procs: rec.attr?.top_procs || [],
-        }
-        for (const a of firing) {
-          attrs[a.key] = A.attribute(rec, a.key)
-          try {
-            paths[a.key] = await A.writeIncident(rt.dataDir, rec, a, attrs[a.key], context)
-          } catch {
-            paths[a.key] = null
-          }
-        }
-
-        // 记录但不推送的指标照常写事故与日志，只是不进入 DSH-IM 推送。
-        const notifyAlerts = firing.filter((a) => !a.record_only)
-
-        // 每日上限只约束真正要推送的通知；仅记录告警不占用推送额度。
-        const limit = Number(cfg.alert.daily_limit ?? 0)
-        const today = new Date().toISOString().slice(0, 10)
-        const sentToday = (state.push_log || []).filter(
-          (p) => p.day === today && p.status === 'sent',
-        ).length
-
-        let pushResult
-        let reason
-        if (notifyAlerts.length === 0) {
-          reason = '记录但不推送'
-          pushResult = { status: 'skipped', reason }
-        } else if (limit > 0 && sentToday >= limit) {
-          reason = `已达每日上限 ${limit} 次，仅记录不推送`
-          pushResult = { status: 'skipped', reason }
-        } else {
-          const text = A.renderMessage(notifyAlerts, attrs, rt.entry.label || rt.entry.name)
-          pushResult = await pushMessage(text, rec)
-          if (pushResult.status === 'sent' || pushResult.status === 'queued') {
-            for (const a of notifyAlerts) {
-              state.alerts[a.key].last_push = new Date().toISOString()
-            }
-          }
-          reason = pushResult.reason || pushResult.status
-        }
-
-        state.push_log = [...(state.push_log || []), {
-          at: new Date().toISOString(),
-          day: today,
-          status: pushResult.status,
-          alerts: (notifyAlerts.length ? notifyAlerts : firing).map((a) => a.key),
-          reason,
-        }].slice(-500)
-
-        const lines = [`${new Date().toISOString()}  ALERT  ${reason}`]
-        for (const a of firing) {
-          const at = attrs[a.key]
-          lines.push(`  ${a.level.padEnd(8)} ${a.key.padEnd(28)} value=${a.value} limit=${a.limit}`
-            + ` top=${at.units[0]?.name ?? '-'} share=${at.top_share_pct ?? '-'}%`
-            + (a.record_only ? '  [记录但不推送]' : ''))
-          if (paths[a.key]) lines.push(`           现场: ${paths[a.key]}`)
-        }
-        await A.appendLog(rt.dataDir, lines.join('\n'))
-      }
-
-      await A.saveState(rt.dataDir, state)
-
-      // 基线缓存：每台主机各算各的，结果写进自己的 state.json。
-      // 远程主机同样要学自己的阈值，否则两台机器会共用一套推荐值。
-      try {
-        await refreshBaselineCache({
-          dataDir: rt.dataDir,
-          thresholds: rt.thresholds,
-        })
-      } catch (e) {
-        ctx.logger?.warn?.('dsh-multi-server-monitor: [%s] 基线计算失败 %s',
-          rt.entry.name, String(e?.message || e))
-      }
-
-      // 保留策略
-      const storage = live(config, 'storage', {}) || {}
-      await A.purgeMetrics(rt.dataDir, storage.metricsRetentionDays ?? 14)
-      await A.purgeIncidents(rt.dataDir, storage.incidentsRetentionDays ?? 90)
-      await A.rotateLog(rt.dataDir, storage.logMaxBytes ?? 10 * 1024 * 1024, storage.logKeep ?? 5)
+      await recordSample(rt, rec)
+      await afterSample(rt)
     } catch (e) {
       rt.failures += 1
       rt.lastError = String(e?.message || e)
@@ -1010,6 +1134,7 @@ export async function apply(ctx, config) {
           host_label: rt.entry.label || rt.entry.name,
           host_kind: rt.entry.kind,
           traffic_config: rt.entry.traffic || null,
+          spool_sync: rt.spoolSync || null,
           hosts: hostSummaryList(),
           interval_seconds: rt.intervalSec,
           alert: {
@@ -1322,7 +1447,12 @@ export async function apply(ctx, config) {
         await A.appendLog(localDataDir, `${new Date().toISOString()}  HOST-ADD  ${checked.host.name} ${checked.host.ssh.host}`)
         // 立即采一次，让看板马上有数
         await schedulerTick([checked.host.name]).catch(() => {})
-        return json(res, 200, { added: checked.host.name, detail: test.detail, hosts: hostSummaryList() })
+        return json(res, 200, {
+          added: checked.host.name,
+          detail: test.detail,
+          hosts: hostSummaryList(),
+          install_command: cacheInstallCommandFor(checked.host.name),
+        })
       },
     },
     {
@@ -1381,6 +1511,21 @@ export async function apply(ctx, config) {
           entry.traffic = checked.traffic
         }
 
+        if (entry.kind === 'ssh' && payload?.spoolDir !== undefined) {
+          const dir = String(payload.spoolDir || '').trim() || DEFAULT_SPOOL_DIR
+          if (!SPOOL_DIR_RE.test(dir)) {
+            return json(res, 422, { error: '远端缓存目录格式不对，只接受绝对路径或 ~/ 开头路径' })
+          }
+          entry.spoolDir = dir
+        }
+        if (entry.kind === 'ssh' && payload?.retentionDays !== undefined) {
+          const days = Number(payload.retentionDays)
+          if (!Number.isInteger(days) || days < 1 || days > 365) {
+            return json(res, 422, { error: '远端缓存保留天数必须在 1-365 之间' })
+          }
+          entry.retentionDays = days
+        }
+
         if (payload?.intervalSeconds !== undefined) {
           const iv = payload.intervalSeconds === null || payload.intervalSeconds === ''
             ? null
@@ -1429,7 +1574,11 @@ export async function apply(ctx, config) {
         await saveHosts(dataDir, hostList.hosts)
         syncRuntimes()
         await A.appendLog(localDataDir, `${new Date().toISOString()}  HOST-UPDATE  ${name} label=${entry.label}`)
-        return json(res, 200, { updated: name, hosts: hostSummaryList() })
+        return json(res, 200, {
+          updated: name,
+          hosts: hostSummaryList(),
+          ...(entry.kind === 'ssh' ? { install_command: cacheInstallCommandFor(entry.name) } : {}),
+        })
       },
     },
     {

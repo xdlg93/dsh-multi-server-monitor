@@ -1,0 +1,14 @@
+[Unit]
+Description=Capture a DSH monitor snapshot into the remote spool
+Documentation=https://github.com/xdlg93/dsh-multi-server-monitor
+After=local-fs.target
+
+[Service]
+Type=oneshot
+# 安装脚本会按目标用户改写；用户级 unit 里这一行会被删掉
+User=monitor
+Environment=DSH_MONITOR_SPOOL=/var/lib/dsh-monitor/spool
+Environment=DSH_MONITOR_RETENTION_DAYS=7
+ExecStart=/usr/local/lib/dsh-monitor/remote-snapshot.sh
+# 单次采集失败不应让系统停留在 failed 状态
+SuccessExitStatus=0 1

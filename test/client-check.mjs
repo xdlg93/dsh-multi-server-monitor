@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'client.js'), 'utf8')
 const checks = [
-  ['编辑时点添加会打开表单', /onAdd: \(\) => \{ setEditing\(null\); setShowForm\(true\) \}/.test(src)],
+  ['编辑时点添加会打开表单', /onAdd: \(\) => \{ setEditing\(null\); setShowForm\(true\)/.test(src)],
   ['总览行有编辑按钮', /onEdit: \(host\) => \{ setEditing\(host\); setShowForm\(true\) \}/.test(src)],
   ['表单接受 editing', /function HostForm\(\{ onClose, onAdded, onSaved, editing, t \}\)/.test(src)],
   ['保存走 /hosts/update', /post\(isEdit \? '\/hosts\/update' : '\/hosts\/add'\)/.test(src)],
@@ -54,6 +54,12 @@ const checks = [
   ['告警策略使用折叠卡片', /id: 'policy'/.test(src)],
   ['阈值设置支持记录但不推送', /recordOnly/.test(src) && /record_only/.test(src)],
   ['阈值草稿有未保存保护', /dirtyRef\.current/.test(src) && /lastServerRef/.test(src)],
+  ['主机表单不提供采集方式切换', !/collectMode/.test(src) && !/hostCollectMode/.test(src)],
+  ['主机表单保留远端缓存目录设置', /spoolDir/.test(src) && /hostSpoolHint/.test(src)],
+  ['主机添加后显示可复制安装命令', /RemoteCacheCommand/.test(src) && /install_command/.test(src) && /copyCommand/.test(src)],
+  ['安装命令框支持剪贴板与手动复制', /navigator\.clipboard/.test(src) && /selectText\(\)/.test(src) && /dsh-multi-server-monitor-cache-command/.test(src)],
+  ['编辑远端主机表单显示安装命令', /isEdit && editing\.kind === 'ssh' && editing\.install_command/.test(src)],
+  ['切换编辑主机时表单重新挂载', /key: editing \? `edit:\$\{editing\.name\}` : 'add'/.test(src)],
   ['推送目标使用折叠卡片', /id: 'target'/.test(src)],
   ['总览表有操作列', /t\('actions'\)/.test(src)],
   ['内存卡不再标 RSS 口径', !/\+ ` · \$\{memSource\}`/.test(src)],

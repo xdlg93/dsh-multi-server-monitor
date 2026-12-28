@@ -317,3 +317,52 @@ export function parseDocker(section) {
   }
   return out
 }
+
+/** META 里的能力开关 → 与 SshHost 原来写入 host.caps 的形状保持一致。 */
+export function capabilitiesFromMeta(meta = {}) {
+  const ncpu = Number(meta.ncpu)
+  const memTotal = Number(meta.mem_total_bytes)
+  return {
+    nvidia: Boolean(meta.nvidia),
+    docker: Boolean(meta.docker),
+    vnstat: meta.vnstat || { available: false, version: null, interfaces: [], default_interface: '' },
+    cgroup_v2: Boolean(meta.cgroup_v2),
+    psi: Boolean(meta.psi),
+    ncpu: Number.isFinite(ncpu) ? ncpu : 0,
+    mem_total_bytes: Number.isFinite(memTotal) ? memTotal : 0,
+    platform: 'linux',
+    // 远端按登录用户身份跑脚本；非 root 读不到 smaps_rollup，只能用 RSS
+    can_pss: false,
+  }
+}
+
+/**
+ * 一次性把 remote-probe.sh 的原始输出解析成 SshHost.snap 的形状，并附带 caps。
+ * 纯函数：不发起 SSH、不访问文件系统，供实时采集和离线回放共用。
+ * 缺少 META 段（或输入不是文本）时返回 null。
+ */
+export function parseRemoteSnapshot(text, options = {}) {
+  if (typeof text !== 'string') return null
+  const sections = splitSections(text)
+  if (!sections.META) return null
+  const meta = parseMeta(sections.META)
+  return {
+    at: Number.isFinite(options.now) ? options.now : Date.now(),
+    meta,
+    sections,
+    cpu: parseCpu(sections.CPU),
+    load: parseLoad(sections.LOAD),
+    psi: parsePsi(sections.PSI),
+    mem: parseMemInfo(sections.MEM),
+    mounts: parseMounts(sections.MOUNTS),
+    df: parseDf(sections.DF),
+    diskstats: sections.DISKSTATS || null,
+    netdev: sections.NETDEV || null,
+    snmp: sections.SNMP || null,
+    procs: parseProcs(sections.PROCS),
+    cgroups: parseCgroups(sections.CGROUPS),
+    gpu: parseGpu(sections.GPU),
+    docker: parseDocker(sections.DOCKER),
+    caps: capabilitiesFromMeta(meta),
+  }
+}
