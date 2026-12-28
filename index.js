@@ -801,7 +801,7 @@ export async function apply(ctx, config) {
 
       // 恢复通知：只有标了 notify 的项才推（RAID 换盘、重建完成），
       // 普通指标回落不打扰。全局 notify_recovery 打开时全部推。
-      const notifyRecovered = recovered.filter((r) => r.notify)
+      const notifyRecovered = recovered.filter((r) => r.notify && !r.record_only)
       if (notifyRecovered.length && (cfg.alert.enabled ?? true)) {
         const text = A.renderRecoveryMessage(notifyRecovered, rt.entry.label || rt.entry.name)
         if (text) {
@@ -828,7 +828,10 @@ export async function apply(ctx, config) {
           }
         }
 
-        // 每日上限
+        // 记录但不推送的指标照常写事故与日志，只是不进入 DSH-IM 推送。
+        const notifyAlerts = firing.filter((a) => !a.record_only)
+
+        // 每日上限只约束真正要推送的通知；仅记录告警不占用推送额度。
         const limit = Number(cfg.alert.daily_limit ?? 0)
         const today = new Date().toISOString().slice(0, 10)
         const sentToday = (state.push_log || []).filter(
@@ -837,14 +840,17 @@ export async function apply(ctx, config) {
 
         let pushResult
         let reason
-        if (limit > 0 && sentToday >= limit) {
+        if (notifyAlerts.length === 0) {
+          reason = '记录但不推送'
+          pushResult = { status: 'skipped', reason }
+        } else if (limit > 0 && sentToday >= limit) {
           reason = `已达每日上限 ${limit} 次，仅记录不推送`
           pushResult = { status: 'skipped', reason }
         } else {
-          const text = A.renderMessage(firing, attrs, rt.entry.label || rt.entry.name)
+          const text = A.renderMessage(notifyAlerts, attrs, rt.entry.label || rt.entry.name)
           pushResult = await pushMessage(text, rec)
           if (pushResult.status === 'sent' || pushResult.status === 'queued') {
-            for (const a of firing) {
+            for (const a of notifyAlerts) {
               state.alerts[a.key].last_push = new Date().toISOString()
             }
           }
@@ -855,7 +861,7 @@ export async function apply(ctx, config) {
           at: new Date().toISOString(),
           day: today,
           status: pushResult.status,
-          alerts: firing.map((a) => a.key),
+          alerts: (notifyAlerts.length ? notifyAlerts : firing).map((a) => a.key),
           reason,
         }].slice(-500)
 
@@ -863,7 +869,8 @@ export async function apply(ctx, config) {
         for (const a of firing) {
           const at = attrs[a.key]
           lines.push(`  ${a.level.padEnd(8)} ${a.key.padEnd(28)} value=${a.value} limit=${a.limit}`
-            + ` top=${at.units[0]?.name ?? '-'} share=${at.top_share_pct ?? '-'}%`)
+            + ` top=${at.units[0]?.name ?? '-'} share=${at.top_share_pct ?? '-'}%`
+            + (a.record_only ? '  [记录但不推送]' : ''))
           if (paths[a.key]) lines.push(`           现场: ${paths[a.key]}`)
         }
         await A.appendLog(rt.dataDir, lines.join('\n'))
@@ -1146,7 +1153,13 @@ export async function apply(ctx, config) {
           if (warn !== null && crit !== null && warn > crit) {
             return json(res, 422, { error: `warn 不能大于 crit（${k}）` })
           }
-          next[k] = { warn, crit }
+          // 保留阈值项上的其他字段（for_samples、hysteresis_pct、notify_recovery、
+          // record_only），否则保存一次阈值就会把 RAID 特殊策略和静音设置抹掉。
+          const entry = { ...(hostTh[k] || {}), warn, crit }
+          if (v && Object.prototype.hasOwnProperty.call(v, 'record_only')) {
+            entry.record_only = Boolean(v.record_only)
+          }
+          next[k] = entry
         }
         await saveHostThresholds(rt0.entry.name, next)
         return json(res, 200, { saved: Object.keys(updates), thresholds: next, host: rt0.entry.name })
@@ -1191,7 +1204,7 @@ export async function apply(ctx, config) {
           const applied = []
           for (const [key, rec] of Object.entries(b.result.recommendations)) {
             if (only && !only.has(key)) continue
-            next[key] = { warn: rec.warn, crit: rec.crit }
+            next[key] = { ...(next[key] || {}), warn: rec.warn, crit: rec.crit }
             applied.push(key)
           }
           if (applied.length === 0) {

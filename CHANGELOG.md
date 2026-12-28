@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.1.14
+
+### Added
+
+- Per-metric "Record only" (`record_only`) checkbox in the threshold table.
+  Matching alerts still fire and write incident snapshots and `events.log`
+  (marked `[记录但不推送]`), but skip DSH-IM pushes, recovery notices and the
+  daily push quota. Saving thresholds and applying baseline recommendations
+  now preserve per-metric extra fields such as `for_samples`,
+  `hysteresis_pct`, `notify_recovery` and `record_only`.
+- Collapsible panels for the alert policy and alert destination cards.
+
+### Fixed
+
+- Unsaved edits in the threshold table and alert policy card no longer get
+  reset by the 30-second summary refresh. Drafts are only replaced when clean
+  and the server value actually changed; switching hosts resets the threshold
+  draft, and a successful save adopts the server response.
+- GPU cards now say "N 卡平均利用率 · 显存 used/total GiB" in the overview
+  detail and "显存使用率 · temp · power" on each card (no duplicate memory
+  percentage), and the redundant GPU heading above the per-card row is gone.
+
 ## 0.1.13
 
 ### Fixed

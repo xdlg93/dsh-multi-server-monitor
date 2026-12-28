@@ -127,3 +127,31 @@ test('流量配额指标从采集记录中抽出', () => {
   const map = Object.fromEntries(extractMetrics(rec).map(([k, v]) => [k, v]))
   assert.equal(map['traffic.quota_pct'], 81)
 })
+
+test('记录但不推送的指标仍然判定并标记 record_only', () => {
+  const st = { alerts: {} }
+  const cfg = {
+    alert: { for_samples: 1, hysteresis_pct: 5, cooldown_minutes: 120, notify_recovery: true },
+    thresholds: { 'gpu.util': { warn: 90, crit: null, record_only: true } },
+  }
+  const rec = { ts_ms: Date.now(), gpu: [{ index: 0, util_pct: 99 }] }
+  const { firing } = evaluate(rec, cfg, st)
+  assert.equal(firing.length, 1)
+  assert.equal(firing[0].key, 'gpu.util[0]')
+  assert.equal(firing[0].record_only, true)
+  assert.equal(st.alerts['gpu.util[0]'].state, 'firing')
+})
+
+test('记录但不推送的指标恢复时也不发恢复通知', () => {
+  const st = { alerts: {} }
+  const cfg = {
+    alert: { for_samples: 1, hysteresis_pct: 5, cooldown_minutes: 120, notify_recovery: true },
+    thresholds: { 'gpu.util': { warn: 90, crit: null, record_only: true } },
+  }
+  evaluate({ ts_ms: Date.now(), gpu: [{ index: 0, util_pct: 99 }] }, cfg, st)
+  const { recovered } = evaluate({ ts_ms: Date.now(), gpu: [{ index: 0, util_pct: 10 }] }, cfg, st)
+  assert.equal(recovered.length, 1)
+  assert.equal(recovered[0].record_only, true)
+  assert.equal(recovered[0].notify, false, '仅记录指标不应触发恢复推送')
+})
+

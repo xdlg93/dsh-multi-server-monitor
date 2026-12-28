@@ -375,6 +375,10 @@ might be 0.09%. Small samples are noise, not outages.
 - **Cooldown**: 120 minutes per metric.
 - **Daily limit**: `0` = unlimited. Set to 1 if you want at most one push a day.
 - **Recovery notices**: off by default.
+- **Leave warn and crit empty** to disable detection and pushes for that metric entirely.
+- **Record only** (`record_only` in `thresholds.json`, shown as a checkbox in the threshold table)
+  keeps detection, incident snapshots and `events.log` entries, but skips DSH-IM pushes. It
+  also suppresses recovery notices for that metric.
 
 ## Agent tools
 

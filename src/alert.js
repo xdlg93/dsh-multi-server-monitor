@@ -260,6 +260,7 @@ export function evaluate(rec, config, st) {
     if (!th) continue
     const { warn, crit } = th
     if (warn === null && crit === null) continue
+    const recordOnly = Boolean(th.record_only)
     // 单项可覆盖全局策略：离散事件（坏盘）不该等 5 个样本，
     // 0/1 指标也不该用百分比滞回
     const needSamples = Math.max(1, Number(th.for_samples ?? forSamples))
@@ -292,11 +293,11 @@ export function evaluate(rec, config, st) {
         e.state = 'firing'
         e.level = level
         e.since = e.since || nowIso()
-        if (cooled) firing.push({ key, level, value, limit, since: e.since, ctx, escalated: false })
+        if (cooled) firing.push({ key, level, value, limit, since: e.since, ctx, escalated: false, record_only: recordOnly })
       } else if (e.state === 'firing' && level === 'critical' && e.level === 'warning') {
         // warning → critical 升级
         e.level = 'critical'
-        if (cooled) firing.push({ key, level, value, limit, since: e.since, ctx, escalated: true })
+        if (cooled) firing.push({ key, level, value, limit, since: e.since, ctx, escalated: true, record_only: recordOnly })
       }
     } else {
       e.consecutive = 0
@@ -306,7 +307,9 @@ export function evaluate(rec, config, st) {
         if (value < base - hyst) {
           recovered.push({
             key, value, limit: base, since: e.since, level: e.level,
-            notify: Boolean(th.notify_recovery ?? cfg.notify_recovery),
+            // 记录但不推送的指标，恢复也只写日志，不发恢复通知
+            notify: Boolean(th.notify_recovery ?? cfg.notify_recovery) && !recordOnly,
+            record_only: recordOnly,
           })
           e.state = 'ok'
           e.level = null

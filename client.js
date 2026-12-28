@@ -64,7 +64,9 @@ window.__ModuleLoader__.load({
       cpu: 'CPU',
       mem: '内存',
       gpu: 'GPU',
-      util: '利用率',
+      vramPct: '显存使用率',
+      gpuCardsAvg: '{n} 卡平均利用率',
+      vram: '显存',
       memTotal: '总量',
       swapLabel: 'Swap',
       memAttrHint: '进程合计口径',
@@ -91,7 +93,8 @@ window.__ModuleLoader__.load({
       thresholds: '阈值设置',
       thresholdsAdaptive: '⚠️ 初始估算值（{note}）。这些不是实测值，基线采集满 24 小时后会给出基于实测的推荐。',
       thresholdsRaidGroup: 'RAID（只有检测到阵列时才生效；坏盘与降级第一轮就报，换盘后自动恢复并推送）',
-      thresholdsHint: '修改后下一轮采集（≤{sec} 秒）生效。',
+      thresholdsHint: '修改后下一轮采集（≤{sec} 秒）生效。告警值和严重值都留空 = 不检测不推送；勾选「记录但不推送」= 仍写事故与日志，只是不发 DSH-IM。',
+      recordOnly: '记录但不推送',
       warn: '告警',
       crit: '严重',
       saveThresholds: '保存阈值',
@@ -274,7 +277,9 @@ window.__ModuleLoader__.load({
       cpu: 'CPU',
       mem: 'Memory',
       gpu: 'GPU',
-      util: 'util',
+      vramPct: 'VRAM usage',
+      gpuCardsAvg: '{n}-card average utilization',
+      vram: 'VRAM',
       memTotal: 'total',
       swapLabel: 'Swap',
       memAttrHint: 'By process attribution',
@@ -301,7 +306,8 @@ window.__ModuleLoader__.load({
       thresholds: 'Thresholds',
       thresholdsAdaptive: 'Initial estimate ({note}), not measured. A data-driven recommendation appears after 24 hours.',
       thresholdsRaidGroup: 'RAID (only applies when an array is present; failed drives and degradation alert on the first sample, recovery is pushed)',
-      thresholdsHint: 'Changes apply on the next sample (within {sec} seconds).',
+      thresholdsHint: 'Changes apply on the next sample (within {sec} seconds). Leave both warn and crit empty to skip detection and pushes; check Record only to keep incidents and logs without sending DSH-IM.',
+      recordOnly: 'Record only',
       warn: 'Warn',
       crit: 'Critical',
       saveThresholds: 'Save thresholds',
@@ -1346,13 +1352,11 @@ window.__ModuleLoader__.load({
       React.useEffect(() => { setSel(current || '') }, [current])
 
       if (!available) {
-        return h('div', { style: S.panel },
-          h('div', { style: S.panelHeader }, h('div', { style: S.sectionTitle }, t('target'))),
+        return h(CollapsiblePanel, { id: 'target', title: t('target'), t },
           h('div', { style: S.notice }, t('noTargets')),
         )
       }
-      return h('div', { style: S.panel },
-        h('div', { style: S.panelHeader }, h('div', { style: S.sectionTitle }, t('target'))),
+      return h(CollapsiblePanel, { id: 'target', title: t('target'), t },
         h('div', { style: S.small }, t('targetHint')),
         h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
           h('select', {
@@ -1636,9 +1640,23 @@ window.__ModuleLoader__.load({
     function PolicyEditor({ policy, onSave, t }) {
       const [draft, setDraft] = React.useState(policy || {})
       const [status, setStatus] = React.useState('')
-      React.useEffect(() => { setDraft(policy || {}) }, [policy])
+      const dirtyRef = React.useRef(false)
+      const lastServerRef = React.useRef(JSON.stringify(policy || {}))
+      React.useEffect(() => {
+        const incoming = JSON.stringify(policy || {})
+        // 后台每 30 秒会刷新 summary；有未保存修改时不能用服务端值覆盖草稿。
+        if (dirtyRef.current) return
+        if (incoming !== lastServerRef.current) {
+          lastServerRef.current = incoming
+          setDraft(policy || {})
+        }
+      }, [policy])
 
-      const set = (k, v) => { setDraft((d) => ({ ...d, [k]: v })); setStatus('') }
+      const set = (k, v) => {
+        dirtyRef.current = true
+        setDraft((d) => ({ ...d, [k]: v }))
+        setStatus('')
+      }
 
       const field = (key, label, hint, opts = {}) => h('div', {
         style: { display: 'flex', flexDirection: 'column', gap: '3px' },
@@ -1656,8 +1674,7 @@ window.__ModuleLoader__.load({
       hint ? h('span', { style: { fontSize: '11px', opacity: 0.5 } }, hint) : null,
       )
 
-      return h('div', { style: S.panel },
-        h('div', { style: S.panelHeader }, h('div', { style: S.sectionTitle }, t('policy'))),
+      return h(CollapsiblePanel, { id: 'policy', title: t('policy'), t },
         h('div', { style: S.small }, t('policyHint')),
         h('div', { style: { display: 'flex', gap: '18px', flexWrap: 'wrap', alignItems: 'flex-start' } },
           field('dailyLimit', t('policyDailyLimit'), t('policyDailyLimitHint'), { min: 0, max: 1000 }),
@@ -1681,7 +1698,12 @@ window.__ModuleLoader__.load({
             onClick: async () => {
               setStatus(t('saving'))
               try {
-                await onSave(draft)
+                const saved = await onSave(draft)
+                dirtyRef.current = false
+                if (saved) {
+                  lastServerRef.current = JSON.stringify(saved)
+                  setDraft(saved)
+                }
                 setStatus(t('saved'))
               } catch (e) {
                 setStatus(t('saveFailed', { reason: String(e?.message ?? e) }))
@@ -1694,12 +1716,39 @@ window.__ModuleLoader__.load({
     }
 
     function ThresholdEditor({ thresholds, onSave, t, intervalSec, note, host }) {
-      const [draft, setDraft] = React.useState({})
+      const [draft, setDraft] = React.useState(thresholds || {})
       const [status, setStatus] = React.useState('')
-      React.useEffect(() => { setDraft(thresholds || {}) }, [thresholds])
+      const dirtyRef = React.useRef(false)
+      const hostRef = React.useRef(host)
+      const lastServerRef = React.useRef(JSON.stringify(thresholds || {}))
+      React.useEffect(() => {
+        const incoming = JSON.stringify(thresholds || {})
+        if (hostRef.current !== host) {
+          // 切换主机是明确的上下文变化：丢弃旧主机草稿，载入新主机阈值。
+          hostRef.current = host
+          dirtyRef.current = false
+          lastServerRef.current = incoming
+          setDraft(thresholds || {})
+          setStatus('')
+          return
+        }
+        // 后台每 30 秒刷新 summary 会带来新的 thresholds 对象引用，
+        // 不能因此覆盖用户尚未保存的输入。
+        if (dirtyRef.current) return
+        if (incoming !== lastServerRef.current) {
+          lastServerRef.current = incoming
+          setDraft(thresholds || {})
+        }
+      }, [thresholds, host])
 
       const set = (k, field, v) => {
-        setDraft((d) => ({ ...d, [k]: { ...d[k], [field]: v === '' ? null : Number(v) } }))
+        dirtyRef.current = true
+        setDraft((d) => ({
+          ...d,
+          [k]: field === 'record_only'
+            ? { ...d[k], record_only: Boolean(v) }
+            : { ...d[k], [field]: v === '' ? null : Number(v) },
+        }))
         setStatus('')
       }
 
@@ -1718,6 +1767,7 @@ window.__ModuleLoader__.load({
             h('th', { style: { ...S.th, whiteSpace: 'nowrap' } }, '指标'),
             h('th', { style: { ...S.th, whiteSpace: 'nowrap' } }, t('warn')),
             h('th', { style: { ...S.th, whiteSpace: 'nowrap' } }, t('crit')),
+            h('th', { style: { ...S.th, whiteSpace: 'nowrap' } }, t('recordOnly')),
           )),
           h('tbody', null, (() => {
             // 用闭包里的游标判断「当前行是否是 RAID 组的第一行」
@@ -1728,7 +1778,7 @@ window.__ModuleLoader__.load({
             if (isRaidKey(k) && !isRaidKey(prevKey)) {
               rows.push(h('tr', { key: 'raid-group' },
                 h('td', {
-                  colSpan: 3,
+                  colSpan: 4,
                   style: { ...S.td, opacity: 0.6, fontSize: '11px', paddingTop: '10px' },
                 }, t('thresholdsRaidGroup'))))
             }
@@ -1745,6 +1795,12 @@ window.__ModuleLoader__.load({
               value: draft[k]?.crit ?? '',
               onChange: (e) => set(k, 'crit', e.target.value),
             })),
+            h('td', { style: S.td }, h('input', {
+              type: 'checkbox',
+              checked: Boolean(draft[k]?.record_only),
+              title: t('recordOnly'),
+              onChange: (e) => set(k, 'record_only', e.target.checked),
+            })),
             ))
             return rows
             })
@@ -1756,7 +1812,12 @@ window.__ModuleLoader__.load({
             onClick: async () => {
               setStatus(t('saving'))
               try {
-                await onSave(draft)
+                const saved = await onSave(draft)
+                dirtyRef.current = false
+                if (saved) {
+                  lastServerRef.current = JSON.stringify(saved)
+                  setDraft(saved)
+                }
                 setStatus(t('saved'))
               } catch (e) {
                 setStatus(t('saveFailed', { reason: String(e?.message ?? e) }))
@@ -2222,6 +2283,7 @@ window.__ModuleLoader__.load({
         const d = await r.json()
         if (!r.ok) throw new Error(d?.error || ('HTTP ' + r.status))
         setTick((x) => x + 1)
+        return d.policy
       }
 
       const saveThresholds = async (thresholds) => {
@@ -2235,6 +2297,7 @@ window.__ModuleLoader__.load({
         const d = await r.json()
         if (!r.ok) throw new Error(d?.error || `HTTP ${r.status}`)
         setTick((x) => x + 1)
+        return d.thresholds
       }
 
       if (loadError && !data) {
@@ -2386,7 +2449,7 @@ window.__ModuleLoader__.load({
               unit: gpus.length ? '%' : '',
               pct: gpus.length ? gpuUtilAvg : null,
               detail: gpus.length
-                ? `${gpus.length} ${t('cards')} · ${t('mem')} ${fmt(gpuMemUsed / 1024, 0)}/${fmt(gpuMemTotal / 1024, 0)} GiB`
+                ? `${t('gpuCardsAvg', { n: gpus.length })} · ${t('vram')} ${fmt(gpuMemUsed / 1024, 0)}/${fmt(gpuMemTotal / 1024, 0)} GiB`
                 : t('gpuNone'),
             }),
             // 内存卡用 (MemTotal - MemAvailable) / MemTotal，与告警判定、趋势图同一口径。
@@ -2413,16 +2476,13 @@ window.__ModuleLoader__.load({
               t,
             }),
           ),
-          gpus.length > 0 ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
-            h('div', { style: S.subTitle }, t('gpu')),
-            h('div', { style: S.row }, gpus.map((g) => h(Card, {
+          gpus.length > 0 ? h('div', { style: S.row }, gpus.map((g) => h(Card, {
               key: g.index,
               label: `GPU ${g.index}`,
               value: fmt(g.mem_used_pct, 1), unit: '%',
               pct: g.mem_used_pct,
-              detail: `${t('util')} ${fmt(g.util_pct, 0)}% · ${fmt(g.temp_c, 0)}°C · ${fmt(g.power_w, 0)}W`,
-            }))),
-          ) : null,
+              detail: `${t('vramPct')} · ${fmt(g.temp_c, 0)}°C · ${fmt(g.power_w, 0)}W`,
+            }))) : null,
         ),
 
         h(RaidCard, {
