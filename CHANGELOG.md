@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.16
+
+### Fixed
+
+- Alert history times are displayed in the browser's local timezone instead of
+  slicing the stored UTC ISO timestamp (which made events appear eight hours
+  early in CST). The daily push limit now also uses the server's local date
+  rather than the UTC date.
+- Short trend ranges no longer render blank when the bucket width is smaller
+  than the sampling interval. The trend API returns a `gap_ms` threshold based
+  on the median sample spacing and bucket width; the chart connects across
+  empty buckets only while the gap stays within that threshold.
+- Trend time-range selection is now independent per host: choosing 1h or 6h on
+  one host no longer changes the range shown for the others.
+- Remote timer cache gap backfill keeps the earliest gap timestamp across
+  intermittent live-SSH successes and retries until the cache sync succeeds,
+  instead of advancing the start point with each successful live sample.
+
 ## 0.1.15
 
 ### Added

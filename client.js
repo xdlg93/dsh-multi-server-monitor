@@ -2652,7 +2652,7 @@ window.__ModuleLoader__.load({
                   h('th', { style: S.th }, '结果'),
                 )),
                 h('tbody', null, [...(data.push_log || [])].reverse().slice(0, 10).map((p, i) => h('tr', { key: i },
-                  h('td', { style: S.td }, String(p.at || '').replace('T', ' ').slice(5, 16)),
+                  h('td', { style: S.td }, fmtLocalTime(Date.parse(p.at))),
                   h('td', { style: S.td }, (p.alerts || []).join(', ')),
                   h('td', { style: S.td }, p.status + (p.reason ? ` (${p.reason})` : '')),
                 ))),
@@ -2752,17 +2752,30 @@ window.__ModuleLoader__.load({
     }
 
     /** 序列 → SVG path。遇到 null 断开，不把缺口连成直线。 */
-    function buildPath(values, xOf, yOf) {
+    function buildPath(values, xOf, yOf, timestamps, gapMs) {
       let d = ''
       let pen = false
+      let lastTs = null
       for (let i = 0; i < values.length; i += 1) {
         const v = values[i]
-        if (v === null || v === undefined) { pen = false; continue }
+        if (v === null || v === undefined) {
+          // 没有 gapMs 时保持旧行为：空桶就断开。有 gapMs 时先保留笔，
+          // 等下一个有效点再看时间戳间隔，避免稀疏采样把线全部切碎。
+          if (!Number.isFinite(gapMs)) pen = false
+          continue
+        }
+        const ts = timestamps ? timestamps[i] : null
+        // 空桶只代表这个区间没样本；1 小时图桶宽 30 秒而采样 60/180 秒时，
+        // 每个点之间都会隔一个空桶。只有间隔超过采样节奏容差才真正断线。
+        if (pen && Number.isFinite(gapMs) && lastTs !== null && ts !== null && ts - lastTs > gapMs) {
+          pen = false
+        }
         const x = xOf(i)
         const y = yOf(v)
         if (Number.isNaN(x) || Number.isNaN(y)) { pen = false; continue }
         d += (pen ? 'L' : 'M') + x.toFixed(1) + ',' + y.toFixed(1)
         pen = true
+        lastTs = ts
       }
       return d
     }
@@ -2872,7 +2885,7 @@ window.__ModuleLoader__.load({
         selected.forEach((m) => {
           const series = data.series[m]
           if (!series) return
-          const d = buildPath(series.avg, xOf, yOf)
+          const d = buildPath(series.avg, xOf, yOf, data.timestamps, data.gap_ms)
           if (!d) return
           children.push(h('path', {
             key: 'p-' + m, d, fill: 'none',
@@ -2964,12 +2977,20 @@ window.__ModuleLoader__.load({
 
     /** 趋势区块：范围切换 + 指标图例 + 图表。 */
     function TrendSection({ t, thresholds, host }) {
-      const [range, setRange] = React.useState('24h')
+      // 每个主机的趋势时间范围独立保存，切换主机不互相影响。
+      const [rangeByHost, setRangeByHost] = React.useState({})
       const [selected, setSelected] = React.useState(DEFAULT_CHART_METRICS)
       const [data, setData] = React.useState(null)
       const [error, setError] = React.useState('')
       const [hover, setHover] = React.useState(null)
       const [loading, setLoading] = React.useState(false)
+      const hostKey = host || ''
+      const range = rangeByHost[hostKey] || '24h'
+      const changeRange = (next) => {
+        setRangeByHost((cur) => ({ ...cur, [hostKey]: next }))
+        setHover(null)
+      }
+      React.useEffect(() => { setHover(null) }, [host])
 
       // 趋势按主机取数：切换主机要重新拉，否则会显示上一台的曲线
       const load = React.useCallback(async (rng) => {
@@ -3017,7 +3038,7 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'flex', gap: '4px', marginLeft: 'auto' } },
             Object.keys(RANGE_LABELS).map((k) => h('button', {
               key: k,
-              onClick: () => { setRange(k); setHover(null) },
+              onClick: () => changeRange(k),
               style: {
                 ...S.btn,
                 padding: '3px 9px',

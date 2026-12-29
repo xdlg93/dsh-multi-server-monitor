@@ -279,3 +279,20 @@ test('趋势里的 disk.used_pct 与看板卡片同口径', async () => {
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('趋势返回 gap_ms，前端可跨稀疏采样空桶连线', async () => {
+  const now = Date.UTC(2026, 11, 2, 12, 0, 0)
+  const records = []
+  for (let i = 0; i < 10; i += 1) records.push(rec(now - 10 * 60000 + i * 60000, 20 + i, 30 + i))
+  const dir = await makeDataDir(records)
+  try {
+    const t = await buildTrend({ dataDir: dir, range: '1h', metrics: ['cpu.util'], now })
+    assert.equal(t.sample_count, 10)
+    assert.ok(t.gap_ms >= 60000, `gap_ms 应覆盖 60s 采样间隔，实际 ${t.gap_ms}`)
+    const nonNull = t.series['cpu.util'].avg.filter((v) => v !== null).length
+    assert.equal(nonNull, 10)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+

@@ -523,6 +523,7 @@ export async function apply(ctx, config) {
       vnstatAt: 0,
       trafficSummary: null,
       spoolSync: null,
+      spoolGapSince: 0,
     }
   }
 
@@ -847,7 +848,7 @@ export async function apply(ctx, config) {
 
       // 每日上限只约束真正要推送的通知；仅记录告警不占用推送额度。
       const limit = Number(cfg.alert.daily_limit ?? 0)
-      const today = new Date().toISOString().slice(0, 10)
+      const today = localDay(new Date())
       const sentToday = (state.push_log || []).filter(
         (p) => p.day === today && p.status === 'sent',
       ).length
@@ -970,9 +971,15 @@ export async function apply(ctx, config) {
         // 平时远端可连接时继续使用实时 SSH 数据，不需要用户切换采集方式。
         const previousTs = Number(rt.lastRecord?.ts_ms) || 0
         const gapThresholdMs = Math.max(rt.intervalSec * 1000, 60000)
-        if (previousTs > 0 && (rt.failures > 0 || Date.now() - previousTs > gapThresholdMs)) {
+        if (!rt.spoolGapSince && previousTs > 0
+          && (rt.failures > 0 || Date.now() - previousTs > gapThresholdMs)) {
+          // 记住最早缺口；即使期间偶发一次实时采集成功，也不能把缺口起点往后推
+          rt.spoolGapSince = previousTs
+        }
+        if (rt.spoolGapSince) {
           try {
-            await syncSpoolGap(rt, previousTs)
+            await syncSpoolGap(rt, rt.spoolGapSince)
+            rt.spoolGapSince = 0
           } catch (e) {
             rt.spoolSync = { ...(rt.spoolSync || {}), last_error: String(e?.message || e) }
             await A.appendLog(rt.dataDir,

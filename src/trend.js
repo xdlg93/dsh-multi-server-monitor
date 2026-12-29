@@ -268,6 +268,16 @@ export async function buildTrend(opts) {
 
   // 分桶聚合
   const bucketMs = (toMs - fromMs) / spec.points
+  // 实际采样的中位间隔，用于前端判断空桶是否只是采样稀疏（不是真的中断）。
+  // 例如 1h 图桶宽 30s，本机采样 60s、远程 180s，空桶是正常的。
+  const gaps = []
+  for (let i = 1; i < records.length; i += 1) {
+    const dt = records[i].ts_ms - records[i - 1].ts_ms
+    if (dt > 0) gaps.push(dt)
+  }
+  gaps.sort((a, b) => a - b)
+  const medianGap = gaps.length ? gaps[Math.floor(gaps.length / 2)] : bucketMs
+  const gapMs = Math.round(Math.max(bucketMs * 1.5, medianGap * 2.5))
   const buckets = new Map()
   for (const r of records) {
     const idx = Math.min(spec.points - 1, Math.floor((r.ts_ms - fromMs) / bucketMs))
@@ -309,6 +319,7 @@ export async function buildTrend(opts) {
     from_ms: Math.round(fromMs),
     to_ms: Math.round(toMs),
     bucket_ms: Math.round(bucketMs),
+    gap_ms: gapMs,
     sample_count: records.length,
     points: spec.points,
     timestamps,
@@ -328,6 +339,7 @@ function emptyTrend(range, spec, wanted, thresholds, now, fileCount = 0) {
     from_ms: Math.round(fromMs),
     to_ms: Math.round(now),
     bucket_ms: Math.round((now - fromMs) / spec.points),
+    gap_ms: null,
     sample_count: 0,
     files_scanned: fileCount,
     points: spec.points,

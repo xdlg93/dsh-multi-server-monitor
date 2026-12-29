@@ -35,6 +35,9 @@ const checks = [
   // 只看实际调用，注释里提到 window.confirm 不算
   ['删除不再用 window.confirm', !/window\.confirm\s*\(/.test(src)],
   ['更新时间按本地时区换算', /fmtLocalTime\(rec\.ts_ms\)/.test(src) && /function fmtLocalTime/.test(src)],
+  ['告警事件时间按本地时区显示', /fmtLocalTime\(Date\.parse\(p\.at\)\)/.test(src)],
+  ['趋势图跨稀疏空桶连线', /buildPath\(series\.avg, xOf, yOf, data\.timestamps, data\.gap_ms\)/.test(src) && /gapMs/.test(src)],
+  ['趋势时间范围按主机独立保存', /rangeByHost/.test(src) && /changeRange/.test(src)],
   ['更新时间不再截 UTC 字符串', !/String\(rec\.ts \|\| ''\)\.replace\('T'/.test(src)],
   ['collecting 状态始终有重新采集按钮', /h\('div', \{ style: \{ display: 'flex', gap: '8px', marginTop: '4px'[\s\S]{0,80}restartBtn/.test(src)],
   ['重新采集需二次确认', /confirmRestart\s*\n?\s*\?/.test(src) && /setConfirmRestart\(true\)/.test(src)],
