@@ -1055,13 +1055,15 @@ window.__ModuleLoader__.load({
 
       // 有硬件控制器、没工具，且 mdadm 也没数据 → 提示装 StorCLI
       if (hasController && !probe.tool && !raid) {
-        return h('div', { style: S.panel },
-          h('div', { style: S.panelHeader },
-            h('div', { style: S.sectionTitle }, t('raidTitle')),
-            h('span', { style: { ...S.small, marginLeft: '8px' } }, t('raidNoTool'))),
-          h('div', { style: S.small }, t('raidController', { name: probe.controller })),
-          h('div', { style: { ...S.small, marginTop: '4px' } }, t('raidInstallHint')),
-          h('div', { style: { display: 'flex', gap: '8px', marginTop: '8px', flexWrap: 'wrap' } },
+        return h(CollapsiblePanel, {
+          id: 'raid',
+          title: t('raidTitle'),
+          t,
+          actions: h('span', { style: { ...S.small, marginTop: 0 } }, t('raidNoTool')),
+        },
+          h('div', { style: { ...S.small, marginTop: 0 } }, t('raidController', { name: probe.controller })),
+          h('div', { style: { ...S.small, marginTop: 0 } }, t('raidInstallHint')),
+          h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
             h('a', {
               href: 'https://www.broadcom.com/support/download-search?pg=&pf=&pn=&po=&pa=&dk=storcli',
               target: '_blank', rel: 'noreferrer',
@@ -1069,7 +1071,7 @@ window.__ModuleLoader__.load({
             }, t('raidDownload')),
             h('code', {
               style: {
-                ...S.small, padding: '4px 8px', borderRadius: '4px',
+                ...S.small, marginTop: 0, padding: '4px 8px', borderRadius: '4px',
                 background: 'rgba(128,128,128,.12)', fontFamily: 'monospace',
               },
             }, 'sudo apt install storcli  # 或解压官方包后运行 ./install.sh')),
@@ -1077,10 +1079,8 @@ window.__ModuleLoader__.load({
       }
 
       if (!raid) {
-        return h('div', { style: S.panel },
-          h('div', { style: S.panelHeader },
-            h('div', { style: S.sectionTitle }, t('raidTitle'))),
-          h('div', { style: S.small }, t('raidNoData')))
+        return h(CollapsiblePanel, { id: 'raid', title: t('raidTitle'), t },
+          h('div', { style: { ...S.small, marginTop: 0 } }, t('raidNoData')))
       }
 
       const vds = raid.vds || []
@@ -1097,24 +1097,26 @@ window.__ModuleLoader__.load({
         h('div', { style: { ...S.small, opacity: 0.6 } }, label),
         h('div', { style: { fontSize: '13px', fontWeight: 600, color: tone } }, value))
 
-      return h('div', { style: S.panel },
-        h('div', { style: S.panelHeader },
-          h('div', { style: S.sectionTitle }, t('raidTitle')),
-          h('span', {
-            style: {
-              marginLeft: '8px', fontSize: '11px', padding: '1px 8px', borderRadius: '4px',
-              background: empty ? 'rgba(192,127,24,.15)'
-                : okState ? 'rgba(34,197,94,.15)' : 'rgba(214,69,69,.15)',
-              color: empty ? '#c07f18' : okState ? '#22c55e' : '#d64545', fontWeight: 600,
-            },
-          }, empty ? t('raidUnknown') : okState ? t('raidHealthy') : t('raidDegraded'))),
+      return h(CollapsiblePanel, {
+        id: 'raid',
+        title: t('raidTitle'),
+        t,
+        actions: h('span', {
+          style: {
+            fontSize: '11px', padding: '1px 8px', borderRadius: '4px',
+            background: empty ? 'rgba(192,127,24,.15)'
+              : okState ? 'rgba(34,197,94,.15)' : 'rgba(214,69,69,.15)',
+            color: empty ? '#c07f18' : okState ? '#22c55e' : '#d64545', fontWeight: 600,
+          },
+        }, empty ? t('raidUnknown') : okState ? t('raidHealthy') : t('raidDegraded')),
+      },
         empty
           ? h('div', { style: S.notice }, t('raidUnreadable'))
           : null,
         empty && installer
           ? h('code', {
             style: {
-              ...S.small, display: 'block', marginTop: '6px', padding: '6px 8px',
+              ...S.small, display: 'block', marginTop: 0, padding: '6px 8px',
               borderRadius: '4px', background: 'rgba(128,128,128,.12)',
               fontFamily: 'monospace', whiteSpace: 'pre-wrap', wordBreak: 'break-all',
             },
@@ -1237,7 +1239,7 @@ window.__ModuleLoader__.load({
      * 标题行只有「标题 + 按钮」；副信息（如「已采集 24.0 小时」）单独一行，
      * 否则窄屏上会和标题挤在一起把按钮顶出去。
      */
-    function CollapsiblePanel({ id, title, t, children, extra, defaultOpen = true }) {
+    function CollapsiblePanel({ id, title, t, children, extra, defaultOpen = true, actions }) {
       const storageKey = 'dsh-multi-server-monitor.panel.' + id
       const [open, setOpen] = React.useState(() => {
         try {
@@ -1255,11 +1257,20 @@ window.__ModuleLoader__.load({
         })
       }
       return h('div', { style: S.panel },
-        h('div', { style: { ...S.panelHeader, cursor: 'pointer', flexWrap: 'nowrap' }, onClick: toggle },
+        h('div', {
+          style: { ...S.panelHeader, cursor: 'pointer', flexWrap: actions ? 'wrap' : 'nowrap' },
+          onClick: toggle,
+        },
           h('div', { style: S.sectionTitle }, title),
+          actions
+            ? h('div', {
+              style: { marginLeft: 'auto', display: 'flex', gap: '4px', alignItems: 'center', flexWrap: 'wrap' },
+              onClick: (e) => e.stopPropagation(),
+            }, actions)
+            : null,
           h('button', {
             style: {
-              ...S.btn, marginLeft: 'auto', padding: '2px 10px',
+              ...S.btn, marginLeft: actions ? '8px' : 'auto', padding: '2px 10px',
               fontSize: '11px', flexShrink: 0,
               display: 'inline-flex', alignItems: 'center', lineHeight: 1,
             },
@@ -2570,9 +2581,8 @@ window.__ModuleLoader__.load({
         data.error ? h('div', { style: S.notice }, t('error', { msg: data.error })) : null,
 
 
-        // 实时概览：主机四卡与 GPU 放在同一张大卡片里，避免 GPU 只有小卡片没有归属
-        h('div', { style: S.panel },
-          h('div', { style: S.panelHeader }, h('div', { style: S.sectionTitle }, t('overview'))),
+        // 实时概览：主机四卡与 GPU 放在同一张可折叠卡片里，避免 GPU 只有小卡片没有归属
+        h(CollapsiblePanel, { id: 'overview', title: t('overview'), t },
           h('div', { style: S.row },
             h(Card, {
               label: t('cpu'), value: fmt(cpu.util, 1), unit: '%', pct: cpu.util,
@@ -2704,6 +2714,7 @@ window.__ModuleLoader__.load({
     const RANGE_LABELS = {
       '1h': '1 小时', '6h': '6 小时', '24h': '24 小时', '7d': '7 天', '30d': '30 天',
     }
+    const TREND_RANGE_KEY = 'dsh-multi-server-monitor.trend.ranges'
     const CHART_COLORS = {
       'cpu.util': '#3b82f6', 'mem.used_pct': '#8b5cf6', 'gpu.util': '#10b981',
       'gpu.mem_pct': '#f59e0b', 'gpu.temp': '#ef4444', 'cpu.iowait': '#06b6d4',
@@ -2978,7 +2989,25 @@ window.__ModuleLoader__.load({
     /** 趋势区块：范围切换 + 指标图例 + 图表。 */
     function TrendSection({ t, thresholds, host }) {
       // 每个主机的趋势时间范围独立保存，切换主机不互相影响。
-      const [rangeByHost, setRangeByHost] = React.useState({})
+      // 同时持久化到 localStorage，刷新页面后恢复每台主机上次的选择。
+      const [rangeByHost, setRangeByHost] = React.useState(() => {
+        try {
+          const raw = JSON.parse(localStorage.getItem(TREND_RANGE_KEY) || '{}')
+          if (!raw || typeof raw !== 'object') return {}
+          const out = {}
+          for (const [key, value] of Object.entries(raw)) {
+            if (typeof value === 'string' && Object.prototype.hasOwnProperty.call(RANGE_LABELS, value)) {
+              out[key] = value
+            }
+          }
+          return out
+        } catch {
+          return {}
+        }
+      })
+      React.useEffect(() => {
+        try { localStorage.setItem(TREND_RANGE_KEY, JSON.stringify(rangeByHost)) } catch { /* 隐私模式忽略 */ }
+      }, [rangeByHost])
       const [selected, setSelected] = React.useState(DEFAULT_CHART_METRICS)
       const [data, setData] = React.useState(null)
       const [error, setError] = React.useState('')
@@ -3032,23 +3061,24 @@ window.__ModuleLoader__.load({
 
       const allMetrics = sortMetrics(data?.meta ? Object.keys(data.meta) : DEFAULT_CHART_METRICS)
 
-      return h('div', { style: S.panel },
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } },
-          h('div', { style: S.sectionTitle }, t('trend')),
-          h('div', { style: { display: 'flex', gap: '4px', marginLeft: 'auto' } },
-            Object.keys(RANGE_LABELS).map((k) => h('button', {
-              key: k,
-              onClick: () => changeRange(k),
-              style: {
-                ...S.btn,
-                padding: '3px 9px',
-                background: range === k
-                  ? 'var(--dsw-alias-bg-selected, rgba(128,128,128,.16))'
-                  : 'transparent',
-                opacity: range === k ? 1 : 0.6,
-              },
-            }, RANGE_LABELS[k]))),
-        ),
+      return h(CollapsiblePanel, {
+        id: 'trend',
+        title: t('trend'),
+        t,
+      },
+        h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: '4px', flexWrap: 'wrap' } },
+          Object.keys(RANGE_LABELS).map((k) => h('button', {
+            key: k,
+            onClick: () => changeRange(k),
+            style: {
+              ...S.btn,
+              padding: '3px 9px',
+              background: range === k
+                ? 'var(--dsw-alias-bg-selected, rgba(128,128,128,.16))'
+                : 'transparent',
+              opacity: range === k ? 1 : 0.6,
+            },
+          }, RANGE_LABELS[k]))),
         error ? h('div', { style: S.notice }, t('trendError', { msg: error })) : null,
         h(TrendLegend, {
           data, selected, hoverIndex: hover, onToggle: toggle, metrics: allMetrics,

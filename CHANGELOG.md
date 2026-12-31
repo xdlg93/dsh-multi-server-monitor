@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.17
+
+### Added
+
+- Real-time overview, history trend, and RAID health cards now use the shared
+  collapsible panel, with collapse state persisted in `localStorage`.
+- Each host's trend time range is persisted independently in
+  `localStorage` (`dsh-multi-server-monitor.trend.ranges`), so a page reload
+  restores the last selected range for that host.
+
+### Fixed
+
+- Trend range buttons moved out of the collapsible header into the card body:
+  they are hidden while collapsed and no longer crowd or misalign the
+  collapse/expand button on narrow screens.
+
 ## 0.1.16
 
 ### Fixed
