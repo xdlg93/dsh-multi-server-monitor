@@ -91,6 +91,17 @@ const checks = [
   ['流量明细默认10条可展开', /all\.slice\(-10\)/.test(src) && /capped\.slice\(0, 10\)/.test(src) && /trafficShowAll/.test(src)],
   ['流量重置日范围 1-30', /hostTrafficResetDay: '流量重置日（1-30）'/.test(src)],
   ['流量明细含 vnstat -l 与总数提示', /trafficSshLive/.test(src) && /vnstat \$\{ifaceArgs\}-l/.test(src) && /trafficTotalMonth/.test(src)],
+  ['流量卡已用与预估用二进制实际流量单位', /value: fmtBytes\(used\)/.test(src)
+    && /detail: t\('trafficMonth', \{ used: fmtBytes\(used\), quota: fmtBytes\(quota, 1000\) \}\)/.test(src)
+    && /est: fmtBytes\(est\)/.test(src)
+    && !/fmtBytes\(used, 1000\)/.test(src) && !/fmtBytes\(est, 1000\)/.test(src)],
+  ['流量明细配额摘要已用量用二进制、配额用十进制', /used: fmtBytes\(summary\.used_bytes\),\n\s+quota: fmtBytes\(summary\.quota_bytes, 1000\),/.test(src)],
+  ['流量明细标题不含 vnstat', /trafficDetail: '流量明细',/.test(src) && /trafficDetail: 'Traffic detail',/.test(src)
+    && !/流量明细（vnstat）/.test(src) && !/Traffic detail \(vnstat\)/.test(src)],
+  ['折叠面板不再外置显示 extra', /function CollapsiblePanel\(\{ id, title, t, children, defaultOpen = true, actions \}\)/.test(src)
+    && !/extra \? h\('div'/.test(src) && /open \? children : null/.test(src)],
+  ['基线完成摘要位于可折叠内容中', /id: 'baseline',\n\s+title: t\('baselineReady'\),\n\s+t,\n\s+\},\n(?:\s*\/\/[^\n]*\n)+\s+h\('div', \{ style: S\.small \}, t\('baselineProgressApplied'/.test(src)],
+  ['基线已应用摘要位于可折叠内容中', /id: 'baseline',\n\s+title: t\('baselineAppliedTitle'\),\n\s+t,\n\s+\},\n\s+h\('div', \{ style: S\.small \}, t\('baselineAppliedAt'/.test(src)],
 ]
 let bad = 0
 for (const [name, ok] of checks) { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`); if (!ok) bad += 1 }

@@ -305,10 +305,12 @@ Each view shows the latest 10 rows by default and has a Show all button that exp
 row count plus two copyable commands for an SSH terminal: the matching
 `vnstat -i <iface> -m/-d/-5 <count>` for the full history and `vnstat -i <iface> -l` for live rates.
 
-The card and quota use decimal units (GB/TB), matching provider billing; the detail tables keep
-vnstat's binary units (MiB/GiB). Quota parsing accepts `2TB`, `500GB`, `2TiB` and raw byte counts.
-The reset day accepts 1-30; when a month has fewer days than configured (for example 30 in
-February), the boundary falls on that month's last day.
+The overview card, the detail quota summary, and alerts show actual traffic usage and estimates
+in vnstat's binary units (KiB/MiB/GiB/TiB), matching the detail tables and the real outbound
+bytes. Quota limits remain formatted in decimal units (GB/TB), matching provider billing. Quota
+parsing accepts `2TB`, `500GB`, `2TiB` and raw byte counts, while percentage calculations always
+use the exact configured byte value. The reset day accepts 1-30; when a month has fewer days than
+configured (for example 30 in February), the boundary falls on that month's last day.
 
 ### Time basis
 

@@ -113,6 +113,11 @@ test('流量配额告警：归因到网卡，不落到进程', () => {
   const at = attribute(rec, 'traffic.quota_pct')
   assert.equal(at.field, 'traffic')
   assert.ok(at.units[0].detail.includes('出站'), at.units[0].detail)
+  assert.equal(
+    at.units[0].detail,
+    '出站 1.47 TiB / 2 TB · 预估月底 1.91 TiB',
+    '实际流量用二进制单位，配额用十进制计费单位',
+  )
   const msg = renderMessage(
     [{ key: 'traffic.quota_pct', level: 'warning', value: 81, limit: 80 }],
     { 'traffic.quota_pct': at },

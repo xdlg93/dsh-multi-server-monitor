@@ -198,7 +198,7 @@ window.__ModuleLoader__.load({
       trafficInstallHint: '在主机上安装 vnstat 后可查看流量（如 apt install vnstat / yum install vnstat）。插件不会自动安装。',
       trafficWaiting: '等待首次采集…',
       trafficNoData: '还没有 vnstat 数据',
-      trafficDetail: '流量明细（vnstat）',
+      trafficDetail: '流量明细',
       trafficDetailHint: 'vnstat 的按月 / 按天 / 5 分钟三档；配额只统计 {dir} 方向。',
       trafficTabMonth: '按月',
       trafficTabDay: '按天',
@@ -418,7 +418,7 @@ window.__ModuleLoader__.load({
       trafficInstallHint: 'Install vnstat on the host to see traffic (e.g. apt install vnstat or yum install vnstat). The plugin never installs it.',
       trafficWaiting: 'Waiting for the first sample…',
       trafficNoData: 'No vnstat data yet',
-      trafficDetail: 'Traffic detail (vnstat)',
+      trafficDetail: 'Traffic detail',
       trafficDetailHint: 'vnstat monthly, daily and 5-minute views; quota counts {dir} only.',
       trafficTabMonth: 'Monthly',
       trafficTabDay: 'Daily',
@@ -728,8 +728,8 @@ window.__ModuleLoader__.load({
         const pct = Number(traffic.quota_pct) || 0
         const estText = est !== null && est !== undefined
           ? (traffic.estimate_pct !== null && traffic.estimate_pct !== undefined
-            ? t('trafficEstimate', { est: fmtBytes(est, 1000), pct: fmt(traffic.estimate_pct, 2) })
-            : t('trafficEstimateNoPct', { est: fmtBytes(est, 1000) }))
+            ? t('trafficEstimate', { est: fmtBytes(est), pct: fmt(traffic.estimate_pct, 2) })
+            : t('trafficEstimateNoPct', { est: fmtBytes(est) }))
           : null
         return h(Card, {
           label,
@@ -737,15 +737,17 @@ window.__ModuleLoader__.load({
           unit: '%',
           pct,
           tone: pct >= 95 ? '#d64545' : pct >= 80 ? '#c07f18' : undefined,
-          detail: t('trafficMonth', { used: fmtBytes(used, 1000), quota: fmtBytes(quota, 1000) }),
+          // 用量与预估按 vnstat 的二进制单位显示，与流量明细和实际出站一致；
+          // 配额本身仍按云厂商计费口径（十进制）显示。
+          detail: t('trafficMonth', { used: fmtBytes(used), quota: fmtBytes(quota, 1000) }),
           sub: estText ? `${estText}${dataStart}` : (dataStart ? dataStart.slice(3) : null),
         })
       }
       return h(Card, {
         label,
-        value: fmtBytes(used, 1000),
+        value: fmtBytes(used),
         detail: est !== null && est !== undefined
-          ? t('trafficEstimateNoPct', { est: fmtBytes(est, 1000) })
+          ? t('trafficEstimateNoPct', { est: fmtBytes(est) })
           : t('trafficNoQuotaShort'),
         sub: dataStart ? dataStart.slice(3) : null,
       })
@@ -896,7 +898,7 @@ window.__ModuleLoader__.load({
       if (summary && summary.quota_bytes) {
         body.push(h('div', { key: 'quota', style: S.small },
           t('trafficMonth', {
-            used: fmtBytes(summary.used_bytes, 1000),
+            used: fmtBytes(summary.used_bytes),
             quota: fmtBytes(summary.quota_bytes, 1000),
           })
           + (summary.quota_pct !== null && summary.quota_pct !== undefined
@@ -1236,10 +1238,10 @@ window.__ModuleLoader__.load({
      * 资源占用 TOP / 告警事件 / 阈值设置 / 基线采集都用它，
      * 保证四个卡片的收起展开按钮位置、样式、持久化行为一致。
      *
-     * 标题行只有「标题 + 按钮」；副信息（如「已采集 24.0 小时」）单独一行，
-     * 否则窄屏上会和标题挤在一起把按钮顶出去。
+     * 标题行只有「标题 + 按钮」，窄屏上不会把按钮顶出去。
+     * 任何进度或说明都放进 children，随卡片一起收起。
      */
-    function CollapsiblePanel({ id, title, t, children, extra, defaultOpen = true, actions }) {
+    function CollapsiblePanel({ id, title, t, children, defaultOpen = true, actions }) {
       const storageKey = 'dsh-multi-server-monitor.panel.' + id
       const [open, setOpen] = React.useState(() => {
         try {
@@ -1291,7 +1293,6 @@ window.__ModuleLoader__.load({
             }),
             open ? t('collapse') : t('expand')),
         ),
-        extra ? h('div', { style: { ...S.small, marginTop: '-6px' } }, extra) : null,
         open ? children : null,
       )
     }
@@ -1538,8 +1539,11 @@ window.__ModuleLoader__.load({
           id: 'baseline',
           title: t('baselineAppliedTitle'),
           t,
-          extra: t('baselineAppliedAt', { when, n: appliedKeys.size || (data.appliedKeys || []).length }),
         },
+          h('div', { style: S.small }, t('baselineAppliedAt', {
+            when,
+            n: appliedKeys.size || (data.appliedKeys || []).length,
+          })),
           h('div', { style: { display: 'flex', gap: '8px' } }, restartBtn),
           status ? h('div', { style: S.small }, status) : null,
         )
@@ -1597,14 +1601,14 @@ window.__ModuleLoader__.load({
         id: 'baseline',
         title: t('baselineReady'),
         t,
-        // 标题显示累积进度：与行内绿色标记同源（都读 appliedKeys），
-        // 刷新后从后端恢复，不会出现「提示说 1 项、实际绿了 2 项」的歧义。
-        extra: t('baselineProgressApplied', {
+      },
+        // 进度摘要放在可折叠内容里：收起后只保留标题与展开按钮。
+        // 它与行内绿色标记同源（都读 appliedKeys），刷新后从后端恢复。
+        h('div', { style: S.small }, t('baselineProgressApplied', {
           applied: appliedKeys.size,
           total: recs.length,
           changed: changed.length,
-        }),
-      },
+        })),
         stale
           ? h('div', { style: { ...S.small, color: '#c07f18', marginBottom: '6px' } },
             t('baselineStale', { hours: staleHours ?? '?' }))

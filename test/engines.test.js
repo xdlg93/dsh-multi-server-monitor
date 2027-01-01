@@ -59,7 +59,7 @@ test('engines.dsh 是一个合法的 SemVer 范围', async () => {
   assert.notEqual(semver.validRange(range), null, `engines.dsh 不是合法范围：${range}`)
 })
 
-test('声明覆盖 0.2 到 0.5.0 之前的所有版本', async () => {
+test('声明覆盖 0.2.1-rc.1 到 0.5.0 之前的所有版本', async () => {
   if (!semver) {
     console.log('跳过：找不到 semver')
     return
@@ -69,10 +69,10 @@ test('声明覆盖 0.2 到 0.5.0 之前的所有版本', async () => {
   // DSH 自己就是这么判的：includePrerelease 打开
   const ok = (v) => semver.satisfies(v, range, { includePrerelease: true })
 
-  for (const v of ['0.2.3-alpha.2', '0.2.9', '0.3.0-rc.1', '0.3.5', '0.4.0-alpha.1', '0.4.9']) {
+  for (const v of ['0.2.1-rc.1', '0.2.1-rc.5', '0.2.1', '0.2.2-rc.1', '0.2.3-alpha.2', '0.2.9', '0.3.0-rc.1', '0.3.5', '0.4.0-alpha.1', '0.4.9']) {
     assert.equal(ok(v), true, `${v} 应被声明覆盖`)
   }
-  for (const v of ['0.2.0', '0.1.9', '0.5.0']) {
+  for (const v of ['0.2.1-rc.0', '0.2.1-alpha.5', '0.2.0', '0.1.9', '0.5.0']) {
     assert.equal(ok(v), false, `${v} 不应被声明覆盖`)
   }
 })

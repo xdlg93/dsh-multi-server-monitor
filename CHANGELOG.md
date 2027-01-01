@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.18
+
+### Fixed
+
+- Traffic usage and month-end estimates now use vnstat's binary units
+  (KiB/MiB/GiB/TiB) in the overview card, traffic detail quota summary and
+  alerts, so the displayed usage matches the actual outbound bytes. Quota
+  limits remain formatted in decimal GB/TB and percentages are unchanged.
+- The traffic detail card title no longer includes "(vnstat)".
+- Baseline progress lines (applied count and remaining differences) and the
+  applied-at line now live inside the collapsible body, so they are hidden
+  while the card is collapsed.
+
+### Changed
+
+- `engines.dsh` is widened to `>=0.2.1-rc.1 <0.5.0`. The plugin uses no newer
+  runtime APIs; the engines test now covers the new lower boundary.
+
 ## 0.1.17
 
 ### Added

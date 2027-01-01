@@ -11,7 +11,7 @@
 
 import { readFile, writeFile, mkdir, readdir, unlink } from 'node:fs/promises'
 import { raidMetrics } from './raid.js'
-import { vnstatMetrics, formatBytesDecimal } from './vnstat.js'
+import { vnstatMetrics, formatBytesBinary, formatBytesDecimal } from './vnstat.js'
 import { join } from 'node:path'
 
 export const DEFAULT_THRESHOLDS = {
@@ -398,13 +398,15 @@ export function attributeTraffic(rec) {
   const quota = tr.quota_bytes
   const est = tr.estimate_bytes
   let detail = ''
+  // 实际流量（已用与预估）使用 vnstat 的二进制单位；
+  // 配额本身仍按云厂商计费口径（十进制）显示。
   if (quota) {
-    detail = `${dir} ${formatBytesDecimal(used)} / ${formatBytesDecimal(quota)}`
+    detail = `${dir} ${formatBytesBinary(used)} / ${formatBytesDecimal(quota)}`
     if (est !== null && est !== undefined) {
-      detail += ` · 预估月底 ${formatBytesDecimal(est)}`
+      detail += ` · 预估月底 ${formatBytesBinary(est)}`
     }
   } else if (used !== null && used !== undefined) {
-    detail = `${dir} ${formatBytesDecimal(used)}`
+    detail = `${dir} ${formatBytesBinary(used)}`
   }
   const units = [{
     unit: 'traffic',
